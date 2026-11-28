@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="version" content="1.0.77">
+    <meta name="version" content="1.0.78">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <title>Control Hub</title>
     <link rel="stylesheet" href="assets/css/master.css">
@@ -568,6 +568,8 @@
             <section class="hub-section" id="sy-section">
                 <div class="hcard" id="sys-card" style="display:none">
                     <h3>Machines <span id="sy-age" style="float:right;font-size:0.65rem;color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0"></span></h3>
+                    <div id="sy-knocks" hidden></div>
+                    <div id="sy-accts" class="cl-chips" hidden style="margin-bottom:6px"></div>
                     <div id="sy-hosts" class="cl-chips"></div>
                     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
                         <button type="button" class="hbtn primary" id="sy-pull">Pull</button>
@@ -617,6 +619,10 @@
                     </div>
                     <details id="sy-add" style="margin-top:12px">
                         <summary style="cursor:pointer;font-size:0.8rem">➕ Add a machine</summary>
+                        <div id="sy-pair-acct-wrap" class="sy-acct-row" hidden>
+                            <span style="color:var(--muted)">Account</span>
+                            <select id="sy-pair-acct" style="padding:5px 8px;border-radius:8px;font-size:15px"></select>
+                        </div>
                         <div style="font-size:0.8rem;margin:8px 0 4px">What is the new machine?</div>
                         <div class="sy-row" id="sy-os" style="margin-top:0">
                             <button type="button" class="hbtn" data-os="win">🪟 Windows</button>
@@ -684,6 +690,9 @@
                 .sy-line { white-space: pre-wrap; word-break: break-all; font-size: 0.76rem; line-height: 1.4; padding: 8px 10px; margin: 6px 0 0; border: 1px solid var(--border); border-radius: 8px; background: rgba(127,127,127,.08); user-select: all; }
                 .sy-qr { margin: 10px 0 6px; } .sy-qr svg { display: block; width: 180px; height: 180px; background: #fff; padding: 6px; border-radius: 8px; }
                 .sy-grp { color: var(--muted); font-size: 0.68rem; }
+                .sy-acct-row { display: flex; gap: 8px; align-items: center; margin: 8px 0 2px; font-size: 0.78rem; }
+                .sy-knock { border: 1px solid #d99a1e; border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; font-size: 0.8rem; background: rgba(217, 154, 30, 0.08); }
+                .sy-knock-code { font-family: ui-monospace, monospace; font-weight: 600; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--border); }
                 /* 1.0.73 (L 11-26 "machines tab: offline red, online green"): live dot from the Pi ping (console/systems/live) */
                 .cl-chip.sy-up { border-color: #22c55e; } .cl-chip.sy-down { border-color: #ef4444; }
                 .sy-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--muted); }
@@ -710,13 +719,64 @@
                 const $ = s => document.querySelector(s);
                 const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
                 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago'; };
-                let approvals = {}, catV = 0, secOpen = '';
+                let secOpen = '';
                 let syWait = false;   // 1.0.41 skeleton: true from sign-in until the machine list's FIRST snapshot (then never again)
                 // 1.0.43 (L 11-11): the card shows for ANY login that has an AGENT and at least one machine. Agent = the owner's
                 // svc-systems (owner login) or a kdaemon whose capabilities list the 'systems' tool. No agent = no card, even with stale machines.
                 const SY_OWNER_UID = '7cIh8rrhVNOjjj5CBDgb3IlqzEh2';   // same value as HUB_OWNER_UID below (separate module)
+                const SY_MANAGED = [   // 1.0.78: accounts shown on the owner's unified Systems card (non-owners still see ONLY their own)
+                    { uid: '7cIh8rrhVNOjjj5CBDgb3IlqzEh2', label: 'Personal', order: 1 },
+                    { uid: 'JuKhM8rlSgQ3Ki1xGr0iXwUWJ193', label: 'SES', order: 2 },
+                    { uid: 'SDN0vKPQ1qfN5vxkvhR3auVhDYq1', label: 'Telaid', order: 3 },
+                ];
                 let sysAgent = false;
-                let base = null, jobsBase = null, myUid = '', member = false, metaHost = '', hubName = 'se', list = {}, hosts = {}, uptime = {}, catalog = {}, peers = {}, powerCaps = {}, powerState = {}, live = {}, virt = {}, virtArm = null, virtPend = {}, cur = localStorage.getItem('sy-host') || 'se';
+                let base = null, jobsBase = null, myUid = '', member = false, metaHost = '', hubName = 'se';
+                let accts = {}, acctFilter = localStorage.getItem('sy-acct') || 'all', knocks = {}, virt = {}, virtArm = null, virtPend = {}, cur = localStorage.getItem('sy-host') || 'se';
+                const mkOf = (uid, hid) => uid === myUid ? hid : `${uid}::${hid}`;
+                function allItems() {
+                    const out = [];
+                    Object.values(accts).sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || a.label.localeCompare(b.label)).forEach(a => {
+                        Object.entries(a.list || {}).sort(([ka, la], [kb, lb]) => (la.order || 9) - (lb.order || 9) || ka.localeCompare(kb))
+                            .forEach(([hid, l]) => out.push({ mk: mkOf(a.uid, hid), uid: a.uid, hid, a, l, isExt: a.uid !== SY_OWNER_UID }));
+                    });
+                    return out;
+                }
+                function resolveItem(mk) {
+                    const items = allItems();
+                    return items.find(x => x.mk === mk) || items.find(x => x.hid === mk && x.uid === myUid) || items[0] || null;
+                }
+                function activeAcct() { return (resolveItem(cur) || {}).a || accts[myUid] || null; }
+                function paintKnocks() {
+                    const el = $('#sy-knocks'); if (!el) return;
+                    if (myUid !== SY_OWNER_UID) { el.hidden = true; return; }
+                    const now = Date.now();
+                    const pend = Object.values(knocks || {}).filter(k => k && k.id && k.state === 'pending' && !k.decision && (k.exp || 0) > now)
+                        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+                    if (!pend.length) { el.hidden = true; el.innerHTML = ''; return; }
+                    const OSN_K = { win: 'Windows', linux: 'Linux', mac: 'Mac' };
+                    const targets = SY_MANAGED.filter(x => x.uid === SY_OWNER_UID || x.uid === 'JuKhM8rlSgQ3Ki1xGr0iXwUWJ193');
+                    el.innerHTML = pend.map(k => {
+                        const code = k.id.length === 8 ? `${k.id.slice(0, 4)}-${k.id.slice(4)}` : k.id;
+                        const left = Math.max(1, Math.ceil((k.exp - now) / 60000));
+                        return `<div class="sy-knock"><div>🚪 <b>${esc(k.name || 'New machine')}</b> · ${esc(OSN_K[k.os] || k.os || '?')}${k.user ? ` · ${esc(k.user)}` : ''}${k.ip ? ` · ${esc(k.ip)}` : ''}</div>`
+                            + `<div style="margin-top:4px;font-size:0.74rem;color:var(--muted)">Check code <span class="sy-knock-code">${esc(code)}</span> · ${left} min left</div>`
+                            + `<div class="sy-row" style="margin-top:6px">`
+                            + targets.map(t => `<button type="button" class="hbtn primary" data-kact="approve" data-kid="${esc(k.id)}" data-kuid="${esc(t.uid)}">✅ Approve → ${esc(t.label)}</button>`).join('')
+                            + `<button type="button" class="hbtn" data-kact="deny" data-kid="${esc(k.id)}" style="color:#e05555">❌ Deny</button></div></div>`;
+                    }).join('');
+                    el.hidden = false;
+                }
+                $('#sy-knocks').addEventListener('click', async e => {
+                    const b = e.target.closest('[data-kact]'); if (!b || myUid !== SY_OWNER_UID) return;
+                    const kid = b.dataset.kid, act = b.dataset.kact, kuid = b.dataset.kuid || SY_OWNER_UID;
+                    b.closest('.sy-knock').querySelectorAll('button').forEach(x => { x.disabled = true; });
+                    try {
+                        await set(ref(database, `${SY_OWNER_UID}/console/systems/knocks/${kid}/decision`),
+                            act === 'approve' ? { decision: 'approve', uid: kuid, at: Date.now() } : { decision: 'deny', at: Date.now() });
+                        $('#sy-msg').textContent = act === 'approve' ? 'Approval sent — machine is pairing…' : 'Knock denied.';
+                        setTimeout(() => { $('#sy-msg').textContent = ''; }, 6000);
+                    } catch (x) { $('#sy-msg').textContent = '⚠ ' + x.message; }
+                });
                 // 1.0.51 FPI identify: type names + small type icons (same drawings as the FPI's own Connected page). Hoisted (no TDZ).
                 var FPI_TN = { camera: 'Camera', nvr: 'NVR / DVR', switch: 'Switch', ap: 'Access point', encoder: 'Encoder', audio: 'Amp / audio', controller: 'Controller', other: 'Other' };
                 function fpiIcon(t) {
@@ -731,25 +791,56 @@
                     return `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${P[t] || P.other}</svg>`;
                 }
                 function paint() {
+                    const all = allItems();
                     const agent = member ? sysAgent : myUid === SY_OWNER_UID;   // 1.0.43: agent AND machines (see SY_OWNER_UID)
-                    const card = $('#sys-card'); if (card) card.style.display = (agent && (Object.keys(list).length || syWait)) ? '' : 'none';   // 1.0.36: the card itself - card order can move it out of its section
+                    const card = $('#sys-card'); if (card) card.style.display = (agent && (all.length || syWait)) ? '' : 'none';   // 1.0.36: the card itself - card order can move it out of its section
+                    paintKnocks();
                     if (syWait) {   // 1.0.41: host chips + machine lines as skeleton until the list lands
                         $('#sy-hosts').innerHTML = '<span class="hb-sk-row" aria-label="Loading"><i class="hb-sk-c"></i><i class="hb-sk-c" style="width:84px"></i><i class="hb-sk-c" style="width:54px"></i><i class="hb-sk-c" style="width:72px"></i></span>';
                         $('#sy-out').innerHTML = '<div class="hb-sk"><i class="hb-sk-l" style="width:38%"></i><i class="hb-sk-l" style="width:88%"></i><i class="hb-sk-l" style="width:72%"></i><i class="hb-sk-l" style="width:80%"></i><i class="hb-sk-l" style="width:55%"></i></div>';
                         return;
                     }
-                    hubName = member ? (metaHost || 'your assistant PC') : 'se';
+                    // Account filter pills (owner login only, when >1 account has machines)
+                    const acEl = $('#sy-accts');
+                    const withMachines = Object.values(accts).filter(a => Object.keys(a.list || {}).length > 0).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+                    if (acEl) {
+                        if (myUid === SY_OWNER_UID && withMachines.length > 1) {
+                            if (acctFilter !== 'all' && !withMachines.some(a => a.uid === acctFilter)) acctFilter = 'all';
+                            acEl.innerHTML = `<button class="cl-chip${acctFilter === 'all' ? ' on' : ''}" data-af="all">All (${all.length})</button>`
+                                + withMachines.map(a => `<button class="cl-chip${acctFilter === a.uid ? ' on' : ''}" data-af="${esc(a.uid)}">${esc(a.label)} (${Object.keys(a.list).length})</button>`).join('');
+                            acEl.hidden = false;
+                        } else {
+                            acctFilter = 'all';
+                            acEl.hidden = true;
+                        }
+                    }
+                    const vis = acctFilter === 'all' ? all : all.filter(x => x.uid === acctFilter);
+                    if (vis.length && !vis.some(x => x.mk === cur)) cur = vis[0].mk;
+                    const it = vis.find(x => x.mk === cur) || all[0] || null;
+                    const curA = it ? it.a : (accts[myUid] || { uid: myUid, label: '', list: {}, hosts: {}, uptime: {}, catalog: {}, approvals: {}, peers: {}, powerCaps: {}, powerState: {}, live: {}, metaHost: '' });
+                    const hid = it ? it.hid : cur, l = it ? it.l : {}, isExt = it ? it.isExt : false;
+                    const curMember = isExt || member;
+                    hubName = curMember ? (curA.metaHost || (isExt ? curA.label + ' hub' : 'your assistant PC')) : 'se';
                     document.querySelectorAll('.sy-hubname').forEach(e => { e.textContent = hubName; });
-                    const ids = Object.keys(list).sort((a, b) => (list[a].order || 9) - (list[b].order || 9) || a.localeCompare(b));
-                    if (ids.length && !list[cur]) cur = ids[0];
-                    const upOf = id => { const l = live[id]; if (l && Date.now() - (l.at || 0) < 600000) return !!l.up; const u = uptime[id]; return u && u.now ? !!u.now.up : null; };   // 1.0.73: Pi live ping (10 min fresh), else svc-systems uptime
-                    $('#sy-hosts').innerHTML = ids.map(id => { const up = upOf(id); return `<button class="cl-chip${id === cur ? ' on' : ''}${up === true ? ' sy-up' : up === false ? ' sy-down' : ''}" data-h="${esc(id)}" title="${up === true ? 'Online' : up === false ? 'Offline' : 'Status unknown'}${list[id].note ? ' - ' + esc(list[id].note) : ''}"><i class="sy-dot"></i>${esc(list[id].label || id)}${list[id].group ? ` <span class="sy-grp">· ${esc(list[id].group)}</span>` : ''}</button>`; }).join('') || '<span style="font-size:0.8rem;color:var(--muted)">Sign in to see machines.</span>';
-                    const h = hosts[cur] || {}, r = h.run || {};
+                    const upOf = x => {
+                        const lv = (x.a.live || {})[x.hid]; if (lv && Date.now() - (lv.at || 0) < 600000) return !!lv.up;
+                        const up = (x.a.uptime || {})[x.hid]; if (up && up.now) return !!up.now.up;
+                        if (x.l.mode === 'phonehome') { const lc = (x.a.hosts[x.hid] || {}).lastCheckin || x.l.lastCheckin || 0; return lc ? (Date.now() - lc < 1500000) : null; }
+                        return null;
+                    };
+                    $('#sy-hosts').innerHTML = vis.map(x => {
+                        const up = upOf(x);
+                        const acctTag = (x.isExt && acctFilter === 'all') ? ` <span class="sy-grp">· ${esc(x.a.label)}</span>` : '';
+                        const grpTag = x.l.group ? ` <span class="sy-grp">· ${esc(x.l.group)}</span>` : '';
+                        return `<button class="cl-chip${x.mk === cur ? ' on' : ''}${up === true ? ' sy-up' : up === false ? ' sy-down' : ''}" data-h="${esc(x.mk)}" title="${up === true ? 'Online' : up === false ? 'Offline' : 'Status unknown'}${x.isExt ? ' [' + esc(x.a.label) + ']' : ''}${x.l.note ? ' - ' + esc(x.l.note) : ''}"><i class="sy-dot"></i>${esc(x.l.label || x.hid)}${acctTag}${grpTag}</button>`;
+                    }).join('') || '<span style="font-size:0.8rem;color:var(--muted)">Sign in to see machines.</span>';
+                    const h = (curA.hosts || {})[hid] || {}, r = h.run || {};
                     let o = '';
-                    if (r.state === 'running') o += `<div class="cl-sum">⏳ ${r.mode === 'scan' ? 'Scanning' : 'Pulling'} ${esc(cur)}… (scan ~20 s)</div>`;
+                    if (isExt) o += `<div class="cl-sum" style="color:var(--muted)">Account: <b>${esc(curA.label)}</b> · controlled from your Luis login</div>`;
+                    if (r.state === 'running') o += `<div class="cl-sum">⏳ ${r.mode === 'scan' ? 'Scanning' : 'Pulling'} ${esc(hid)}… (scan ~20 s)</div>`;
                     if (r.state === 'error') o += `<div class="cl-sum" style="color:#f87171">Last try failed ${ago(r.at)}: ${esc(r.msg)}</div>`;
                     // 1.0.34 UPTIME (svc-systems 1.7 writes console/systems/uptime/<host> only when it changes)
-                    const u = uptime[cur];
+                    const u = (curA.uptime || {})[hid];
                     if (u && u.now) {
                         const pc = v => v == null ? '-' : v + '%';
                         const st = u.strip24 || {}, t0 = u.start || 0;
@@ -759,15 +850,15 @@
                         o += `<div class="sy-h">Uptime</div><div class="cl-sum">${u.now.up ? '🟢 Online' : '🔴 Offline'} · last check ${ago(u.now.at)}${u.now.ms != null && u.now.up ? ` · ${u.now.ms} ms` : ''} · 7 d ${pc(u.pct7)} · 30 d ${pc(u.pct30)}</div>`
                           + `<div class="sy-strip">${box}</div><div class="sy-strip-x"><span>24 h ago</span><span>now</span></div>`
                           + (evs.length ? `<table class="sy-tbl" style="margin-top:4px">${evs.map(e => `<tr><td>${e.kind === 'down' ? '🔴 went down' : e.kind === 'up' ? '🟢 came back' : '🔄 rebooted'}</td><td>${esc(new Date(e.ts).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</td></tr>`).join('')}</table>` : '');
-                    } else if (list[cur] && !list[cur].local && !list[cur].checkEvery) o += `<div class="cl-sum" style="color:var(--muted)">Uptime checks are off for ${esc(cur)} (⚙ to turn on).</div>`;
+                    } else if (l && l.label && !l.local && !l.checkEvery) o += `<div class="cl-sum" style="color:var(--muted)">Uptime checks are off for ${esc(hid)} (⚙ to turn on).</div>`;
                     const pg = h.ping;
-                    if ((list[cur] || {}).mode === 'phonehome') o += `<div class="cl-sum">📡 phone-home · last check-in ${ago(h.lastCheckin || list[cur].lastCheckin) || 'never'}</div>`;
+                    if (l.mode === 'phonehome') o += `<div class="cl-sum">📡 phone-home · last check-in ${ago(h.lastCheckin || l.lastCheckin) || 'never'}</div>`;
                     else if (pg) o += `<div class="cl-sum">${pg.up ? '🟢' : '🔴'} Ping ${ago(pg.at)}: ${pg.up ? `${pg.ms ?? '?'} ms via ${esc(pg.via)} · SSH ${pg.port22 ? 'open' : 'closed'}` : 'no answer (Tailscale or LAN)'}</div>`;
                     const m = h.machine;
                     if (m) {
                         const ts = m.tailscale || {};
                         o += `<div class="sy-h">Machine · ${ago(h.machineAt)}</div><div class="sy-kv">`
-                          + [['Name', m.name], [(list[cur] || {}).os === 'mac' ? 'macOS' : (list[cur] || {}).os === 'linux' ? 'OS' : 'Windows', `${m.os} ${m.release || ''} (${m.build})`], ['Model', `${m.maker || ''} ${m.model || ''}`], ['Serial', m.serial],
+                          + [['Name', m.name], [l.os === 'mac' ? 'macOS' : l.os === 'linux' ? 'OS' : 'Windows', `${m.os} ${m.release || ''} (${m.build})`], ['Model', `${m.maker || ''} ${m.model || ''}`], ['Serial', m.serial],
                              ['CPU / RAM', `${m.cpu || ''} · ${m.ramGB} GB`], ['Signed in', `${m.user}${m.isAdmin ? ' (admin)' : ''}`], ['Accounts', (m.accounts || []).filter(a => a.enabled).map(a => a.name).join(', ')],
                              ['Uptime', m.uptimeH + ' h'], ['Tailscale', ts.ip ? `${ts.name} · ${ts.ip}` : (ts.state || 'not installed')],
                              ...(cur === 'se' ? [] : [['Disks', (m.disks || []).map(d => `${d.drive} ${d.freeGB}/${d.sizeGB} GB free`).join(' · ')]])]
@@ -775,10 +866,10 @@
                     }
                     // 1.0.37 SECURITY strip (sysinfo.ps1 Get-Security -> hosts/<id>/security; the Mac build sends the same flags + its own)
                     // 1.0.47 MAC TOOLS results (checkin_svc 1.4 -> hosts/<id>/tools/{speedtest,newfiles})
-                    const isPh = (list[cur] || {}).mode === 'phonehome';
-                    const toolsOk = isPh || !member;   // 1.0.48: phone-home Macs + the owner's SSH machines (svc-systems 1.11); members' kdaemon has no tools yet
+                    const isPh = l.mode === 'phonehome';
+                    const toolsOk = isPh || !curMember;   // 1.0.48: phone-home Macs + the owner's SSH machines (svc-systems 1.11); members' kdaemon has no tools yet
                     { const mt = $('#sy-mactools'); if (mt) mt.style.display = toolsOk ? 'flex' : 'none'; }
-                    { const fl = $('#sy-files'); if (fl) fl.href = 'apps/online/onlinefiles.html?m=' + encodeURIComponent(cur); }
+                    { const fl = $('#sy-files'); if (fl) fl.href = 'apps/online/onlinefiles.html?m=' + encodeURIComponent(hid); }
                     if (toolsOk && h.tools) {
                         const st = { sent: '⏳', waiting: '⏳', done: '✅', error: '⚠️' };
                         st.running = '⏳';
@@ -790,7 +881,7 @@
                     }
                     // 1.0.49 FPI (svc-systems 1.12 -> hosts/<id>/fpi {run, status, devices, scanNote, scanAt})
                     // 1.0.51 (svc-systems 1.13): devices carry type/maker/model/firmware from `fieldpi identify` -> type icon + name
-                    const isFpi = !!(list[cur] || {}).fieldpi && !member;
+                    const isFpi = !!l.fieldpi && !curMember;
                     { const ft = $('#sy-fpitools'); if (ft) ft.style.display = isFpi ? 'flex' : 'none'; }
                     if (isFpi && h.fpi) {
                         const f = h.fpi, fr = f.run || {};
@@ -809,7 +900,8 @@
                     // Machine power row (generic: renders only actions announced in console/systems/powerCaps/<host>)
                     {
                         const pw = $('#sy-power'), pm = $('#sy-power-msg');
-                        const pc = (!member && powerCaps[cur] && Array.isArray(powerCaps[cur].actions) && powerCaps[cur].actions.length) ? powerCaps[cur] : null;
+                        const pCaps = curA.powerCaps || {}, pState = curA.powerState || {};
+                        const pc = (!curMember && pCaps[hid] && Array.isArray(pCaps[hid].actions) && pCaps[hid].actions.length) ? pCaps[hid] : null;
                         if (pw && pm) {
                             if (pc) {
                                 const META = {
@@ -826,7 +918,7 @@
                                     ).join('');
                                 }
                                 pw.style.display = 'flex';
-                                const ps = powerState[cur];
+                                const ps = pState[hid];
                                 const parts = [];
                                 if (ps && ps.state) {
                                     const ic = ps.state === 'running' ? '⏳' : ps.state === 'done' ? '✅' : '⚠️';
@@ -844,7 +936,7 @@
                     paintVirt();
                     if (h.security && h.security.flags) o += secStrip(h.security);
                     // 1.0.37 APPS = the editable catalog as CHECKBOXES (svc-systems 1.9 / member tool 1.1): checked = installed at the last pull
-                    o += appsBlock(h);
+                    o += appsBlock(h, curA, hid, l);
                     if (h.adapters) {
                         const up = h.adapters.filter(a => a.status === 'Up');
                         o += `<div class="sy-h">Adapters (${up.length} up)</div><table class="sy-tbl"><tr><th>Adapter</th><th>IPs</th><th>MAC</th></tr>`
@@ -856,12 +948,13 @@
                         o += `<div class="sy-h">Network scan · ${ago(h.scanAt)} · ${dev.length} devices · ${esc((s.ranges || []).join(', '))}</div><div class="sy-scroll"><table class="sy-tbl"><tr><th>Name</th><th>IP</th><th>MAC</th><th>Maker</th></tr>`
                           + dev.map(d => `<tr${d.self ? ' style="opacity:.6"' : ''}><td>${esc(d.self ? '(this machine)' : d.name)}${d.services?.length ? `<br><span style="color:var(--muted)">${esc(d.services.join(' '))}</span>` : ''}</td><td>${esc(d.ip)}${d.ping >= 0 ? ` <span style="color:var(--muted)">${d.ping} ms</span>` : ''}</td><td>${esc(d.mac)}</td><td>${esc(d.maker)}</td></tr>`).join('') + '</table></div>';
                     }
-                    if (!o) o = `<div class="cl-sum" style="color:var(--muted)">Nothing pulled from ${esc(cur)} yet - tap Pull.</div>`;
+                    if (!o) o = `<div class="cl-sum" style="color:var(--muted)">Nothing pulled from ${esc(hid)} yet - tap Pull.</div>`;
                     $('#sy-out').innerHTML = o;
                     const sd = $('#sy-se-drives'); if (sd) sd.hidden = cur !== 'se';
                     const sw = $('#sh-wrap'); if (sw) sw.hidden = cur !== 'se';   // 1.0.64: Health section rides the se chip too
                     $('#sy-age').textContent = ago(Math.max(h.machineAt || 0, h.scanAt || 0));
-                    const pk = Object.entries(peers.list || {}).filter(([id]) => !list[id]);
+                    const ownA = accts[myUid] || { list: {}, peers: {} };
+                    const pk = Object.entries((ownA.peers || {}).list || {}).filter(([id]) => !(ownA.list || {})[id]);
                     $('#sy-peer').innerHTML = pk.length ? pk.map(([id, p]) => `<option value="${esc(id)}">${esc(id)}${p.online ? '' : ' (offline)'}</option>`).join('') : '<option value="">no new Windows PCs on your Tailscale</option>';
                 }
                 // 1.0.75 VM + container switches (svc-systems 1.16). Repaints keep the armed switch (virtArm) and the sent-not-yet-seen state (virtPend).
@@ -932,34 +1025,46 @@
                     virtArm = { k: k2, until: Date.now() + 4000, ask: `Tap again to ${on ? 'start' : (kind === 'vm' ? 'shut down' : 'stop')} ${name}` };
                     paintVirt(); setTimeout(paintVirt, 4100);
                 });
+                $('#sy-accts').addEventListener('click', e => { const b = e.target.closest('[data-af]'); if (!b) return; acctFilter = b.dataset.af; try { localStorage.setItem('sy-acct', acctFilter); } catch (_) {} $('#sy-set').hidden = true; $('#sy-cat').hidden = true; paint(); });
                 $('#sy-hosts').addEventListener('click', e => { const b = e.target.closest('[data-h]'); if (!b) return; cur = b.dataset.h; try { localStorage.setItem('sy-host', cur); } catch (_) {} $('#sy-set').hidden = true; paint(); });
                 async function req(obj, msg) {
                     if (!base) { $('#sy-msg').textContent = 'Sign in first.'; return; }
-                    if (obj.host && (list[obj.host] || {}).mode === 'phonehome' && !(obj.action === 'approve' && !member)) {   // 1.0.45: the owner's approvals stay with svc-systems
-                        const kind = ['install', 'uninstall', 'approve', 'speedtest', 'newfiles'].includes(obj.action) ? obj.action : (!obj.action ? (obj.mode === 'scan' ? 'scan' : 'pull') : '');
-                        if (kind === 'approve') obj = { host: obj.host, app: obj.name, specHash: obj.specHash };
-                        if (!kind) { $('#sy-msg').textContent = `${obj.host} is a phone-home Mac - ${obj.action === 'ping' ? 'it checks in by itself every 10 min' : 'that is not available for it yet'}.`; setTimeout(() => { $('#sy-msg').textContent = ''; }, 6000); return; }
-                        await set(push(ref(database, `${base}/macq/${obj.host}`)), Object.assign({ kind, at: Date.now() }, obj.app ? { app: obj.app } : {}, obj.specHash ? { specHash: obj.specHash } : {}));
-                        await set(ref(database, `${base}/macqv/${obj.host}`), Date.now());
+                    const it = obj._mk ? resolveItem(obj._mk) : resolveItem(cur);
+                    if (obj._mk) { obj = Object.assign({}, obj); delete obj._mk; }
+                    const targetUid = (obj.action === 'peers' || obj.action === 'add') ? myUid : (it ? it.uid : myUid);
+                    const targetAcct = accts[targetUid] || { uid: targetUid, list: {}, catV: 0 };
+                    const targetHid = (obj.action === 'peers' || obj.action === 'add') ? '' : (obj.host ? (obj.host.includes('::') ? obj.host.split('::')[1] : obj.host) : (it ? it.hid : cur));
+                    const targetBase = `${targetUid}/console/systems`, targetJobs = `${targetUid}/console`;
+                    const targetMember = targetUid !== SY_OWNER_UID || member;
+                    const payload = Object.assign({}, obj);
+                    if (targetHid && 'host' in payload) payload.host = targetHid;
+                    const targetL = targetHid ? ((targetAcct.list || {})[targetHid] || {}) : {};
+                    if (targetHid && targetL.mode === 'phonehome' && !(payload.action === 'approve' && !targetMember)) {   // 1.0.45: the owner's approvals stay with svc-systems; other accounts' Macs ride macq
+                        const kind = ['install', 'uninstall', 'approve', 'speedtest', 'newfiles'].includes(payload.action) ? payload.action : (!payload.action ? (payload.mode === 'scan' ? 'scan' : 'pull') : '');
+                        const macObj = kind === 'approve' ? { host: targetHid, app: payload.name, specHash: payload.specHash } : payload;
+                        if (!kind) { $('#sy-msg').textContent = `${targetHid} is a phone-home Mac - ${payload.action === 'ping' ? 'it checks in by itself every 10 min' : 'that is not available for it yet'}.`; setTimeout(() => { $('#sy-msg').textContent = ''; }, 6000); return; }
+                        await set(push(ref(database, `${targetBase}/macq/${targetHid}`)), Object.assign({ kind, at: Date.now() }, macObj.app ? { app: macObj.app } : {}, macObj.specHash ? { specHash: macObj.specHash } : {}));
+                        await set(ref(database, `${targetBase}/macqv/${targetHid}`), Date.now());
                         if (msg) { $('#sy-msg').textContent = msg + ' (at its next check-in, up to 10 min)'; setTimeout(() => { $('#sy-msg').textContent = ''; }, 8000); }
                         return;
                     }
-                    // 1.0.36: a member's request is a kdaemon job (their PC's tools/systems.py); the owner's goes to svc-systems
-                    if (member) await set(push(ref(database, `${jobsBase}/jobs`)), Object.assign({ kind: 'systems', status: 'queued', createdAt: Date.now(), catalogV: catV || 0 }, obj));
-                    else await set(push(ref(database, `${base}/req`)), Object.assign({ status: 'queued', createdAt: Date.now() }, obj));
+                    // 1.0.36 / 1.0.78: a member or external-account request is a kdaemon job; the owner's own goes to svc-systems
+                    if (targetMember) await set(push(ref(database, `${targetJobs}/jobs`)), Object.assign({ kind: 'systems', status: 'queued', createdAt: Date.now(), catalogV: targetAcct.catV || 0 }, payload));
+                    else await set(push(ref(database, `${targetBase}/req`)), Object.assign({ status: 'queued', createdAt: Date.now() }, payload));
                     if (msg) { $('#sy-msg').textContent = msg; setTimeout(() => { $('#sy-msg').textContent = ''; }, 6000); }
                 }
-                $('#sy-pull').addEventListener('click', () => req({ host: cur, mode: 'machine' }, `Pulling ${cur}…`));
-                $('#sy-scan').addEventListener('click', () => req({ host: cur, mode: 'scan', range: $('#sy-range').value.trim() }, `Scanning from ${cur}…`));
+                const curName = () => { const it = resolveItem(cur); return it ? (it.l.label || it.hid) : cur; };
+                $('#sy-pull').addEventListener('click', () => req({ host: cur, mode: 'machine' }, `Pulling ${curName()}…`));
+                $('#sy-scan').addEventListener('click', () => req({ host: cur, mode: 'scan', range: $('#sy-range').value.trim() }, `Scanning from ${curName()}…`));
                 $('#sy-refresh').addEventListener('click', () => req({ action: 'peers' }));
                 // 1.0.47 Mac tools: queued like scan/pull; the date rides in `app` (checkin_svc + agent both regex-check it)
-                $('#sy-speed').addEventListener('click', () => req({ host: cur, action: 'speedtest' }, `Speed test queued on ${cur}`));
+                $('#sy-speed').addEventListener('click', () => req({ host: cur, action: 'speedtest' }, `Speed test queued on ${curName()}`));
                 // 1.0.49 FPI: scan = one tap; kill/restore = TWO taps within 4 s (no confirm() dialog)
-                $('#sy-fpiscan').addEventListener('click', () => req({ host: cur, action: 'ftmtscan' }, `Field scan + identify queued on ${cur} (~30-60 s)`));
+                $('#sy-fpiscan').addEventListener('click', () => req({ host: cur, action: 'ftmtscan' }, `Field scan + identify queued on ${curName()} (~30-60 s)`));
                 document.querySelectorAll('#sy-fpitools .sy-arm').forEach(b => b.addEventListener('click', () => {
                     if (b.classList.contains('armed')) {
                         clearTimeout(b._t); b.classList.remove('armed'); b.textContent = b.dataset.label;
-                        req({ host: cur, action: b.dataset.act }, `${b.dataset.label} sent to ${cur}`);
+                        req({ host: cur, action: b.dataset.act }, `${b.dataset.label} sent to ${curName()}`);
                         return;
                     }
                     b.classList.add('armed'); b.textContent = b.dataset.ask;
@@ -969,35 +1074,36 @@
                     const b = e.target.closest('[data-pact]'); if (!b || !base) return;
                     if (b.classList.contains('armed')) {
                         clearTimeout(b._t); b.classList.remove('armed'); b.textContent = b.dataset.label;
-                        const act = b.dataset.pact;
-                        await set(push(ref(database, `${base}/powerReq`)), { host: cur, action: act, at: Date.now() });
-                        $('#sy-msg').textContent = `${b.dataset.label} sent to ${cur}`;
+                        const act = b.dataset.pact, it = resolveItem(cur);
+                        const tBase = it ? `${it.uid}/console/systems` : base, tHid = it ? it.hid : cur;
+                        await set(push(ref(database, `${tBase}/powerReq`)), { host: tHid, action: act, at: Date.now() });
+                        $('#sy-msg').textContent = `${b.dataset.label} sent to ${curName()}`;
                         setTimeout(() => { $('#sy-msg').textContent = ''; }, 6000);
                         return;
                     }
                     b.classList.add('armed'); b.textContent = b.dataset.ask;
                     b._t = setTimeout(() => { b.classList.remove('armed'); b.textContent = b.dataset.label; }, 4000);
                 });
-                $('#sy-newf').addEventListener('click', () => req({ host: cur, action: 'newfiles', app: '2000-01-01' }, `Fresh file list asked from ${cur} - filter by date in Files`));
+                $('#sy-newf').addEventListener('click', () => req({ host: cur, action: 'newfiles', app: '2000-01-01' }, `Fresh file list asked from ${curName()} - filter by date in Files`));
                 $('#sy-addgo').addEventListener('click', () => {
                     const peer = $('#sy-peer').value, user = $('#sy-user').value.trim();
                     if (!peer || !user) { $('#sy-addmsg').textContent = 'Pick the PC and type its account name.'; return; }
                     $('#sy-addmsg').textContent = `${hubName} is trying ${peer}…`; req({ action: 'add', peer, user });
                 });
                 // 1.0.38 ADD A MACHINE = pairing code (L 11-10: "generic installers, NO per-person data" + "one line per OS on the card WITH QR").
-                // The code lives at <this login>/console/systems/pairing/<CODE>; whoever made it OWNS the machine. checkin.luissolutions.us
+                // The code lives at <target>/console/systems/pairing/<CODE>; whoever owns that target OWNS the machine. checkin.luissolutions.us
                 // (svc-systems-checkin) burns it on use; the card watches the node and says when it was used.
                 const CHECKIN = (() => { try { return localStorage.getItem('sy-checkin') || 'https://checkin.luissolutions.us'; } catch (_) { return 'https://checkin.luissolutions.us'; } })();
                 const PAIR_TTL = 15 * 60000, CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
                 const PAIR_OS = {
                     win: { line: c => `& ([scriptblock]::Create((irm ${CHECKIN}/i/win))) ${c}`, how: 'On the new PC: <b>Start</b> → type <b>PowerShell</b> → <b>Run as administrator</b> → paste this line → Enter.',
-                           dl: ['Add-To-Hub.bat', '/dl/Add-To-Hub.bat', 'double-click it, say Yes to the admin prompt, type the code'] },
+                           dl: ['Add-To-Hub.bat', '/dl/Add-To-Hub.bat', 'double-click it, say Yes to the admin prompt (auto-knocks or asks for code)'] },
                     linux: { line: c => `curl -fsSL ${CHECKIN}/i/linux | sh -s -- ${c}`, how: 'On the machine: open a <b>terminal</b> → paste this line → Enter (it asks for your sudo password once if it must install OpenSSH).',
                              dl: ['add-to-hub.sh', '/dl/add-to-hub.sh', 'run: sh add-to-hub.sh CODE'] },
                     mac: { line: c => `curl -fsSL ${CHECKIN}/i/mac | zsh -s -- ${c}`, how: 'On the Mac: open <b>Terminal</b> → paste this line → Enter. No admin password needed; it checks in every 10 min (phone-home, no Tailscale).',
                            dl: ['Add-To-Hub.zip', '/dl/Add-To-Hub.zip', 'unzip, right-click Add-To-Hub.command → Open, type the code'] },
                 };
-                let pairOs = '', pairCode = '', pairExp = 0, pairSeen = false, pairUnsub = null, pairTimer = null;
+                let pairOs = '', pairCode = '', pairUid = '', pairExp = 0, pairSeen = false, pairUnsub = null, pairTimer = null;
                 let qrLib = null;
                 function loadQr() {
                     if (window.qrcode) return Promise.resolve(window.qrcode);
@@ -1012,31 +1118,36 @@
                 function pairPaint() {
                     const box = $('#sy-pair'); if (!pairOs) { box.hidden = true; return; }
                     const P = PAIR_OS[pairOs], left = pairExp - Date.now();
+                    const pAcct = (SY_MANAGED.find(x => x.uid === pairUid) || {}).label;
                     document.querySelectorAll('#sy-os [data-os]').forEach(b => b.classList.toggle('primary', b.dataset.os === pairOs));
                     box.hidden = false;
                     $('#sy-pair-how').innerHTML = P.how;
                     $('#sy-line').textContent = pairCode ? P.line(pairCode) : 'making a code…';
                     $('#sy-exp').textContent = !pairCode ? '' : pairSeen === 'used' ? '✅ code used - the machine is pairing; its chip appears when it finishes'
-                        : left <= 0 ? '⌛ expired - tap New code' : `code ${pairCode.slice(0, 4)}-${pairCode.slice(4)} · one use · ${Math.ceil(left / 60000)} min left`;
-                    $('#sy-pair-foot').innerHTML = `Whoever is signed in here owns the machine it adds. No line handy? Download <a href="${CHECKIN}${P.dl[1]}" download>${esc(P.dl[0])}</a> (${esc(P.dl[2])}) - the same generic installer, nothing personal in it.`;
+                        : left <= 0 ? '⌛ expired - tap New code' : `code ${pairCode.slice(0, 4)}-${pairCode.slice(4)}${pAcct && myUid === SY_OWNER_UID ? ' · ' + pAcct : ''} · one use · ${Math.ceil(left / 60000)} min left`;
+                    $('#sy-pair-foot').innerHTML = `${pAcct && myUid === SY_OWNER_UID ? `Assigns to <b>${esc(pAcct)}</b>.` : 'Whoever is signed in here owns the machine it adds.'} No line handy? Download <a href="${CHECKIN}${P.dl[1]}" download>${esc(P.dl[0])}</a> (${esc(P.dl[2])}) - the same generic installer, nothing personal in it.`;
                 }
                 async function newPairCode() {
                     if (!base || !myUid) { $('#sy-addmsg').textContent = 'Sign in first.'; return; }
                     if (pairUnsub) { pairUnsub(); pairUnsub = null; }
-                    if (pairCode && pairSeen !== 'used') { try { await set(ref(database, `${base}/pairing/${pairCode}`), null); } catch (_) {} }   // the old unused code dies
+                    const oldBase = pairUid ? `${pairUid}/console/systems` : base;
+                    if (pairCode && pairSeen !== 'used') { try { await set(ref(database, `${oldBase}/pairing/${pairCode}`), null); } catch (_) {} }   // the old unused code dies
+                    pairUid = (myUid === SY_OWNER_UID && $('#sy-pair-acct')?.value) || myUid;
+                    const pBase = `${pairUid}/console/systems`;
                     const rnd = crypto.getRandomValues(new Uint32Array(8));
                     pairCode = Array.from(rnd, n => CODE_ABC[n % CODE_ABC.length]).join(''); pairSeen = false;
                     const now = Date.now(); pairExp = now + PAIR_TTL;
                     pairPaint(); $('#sy-qr').innerHTML = '';
                     try {
-                        await set(ref(database, `${base}/pairing/${pairCode}`), { os: pairOs, createdAt: now, exp: pairExp, by: myUid });
+                        await set(ref(database, `${pBase}/pairing/${pairCode}`), { os: pairOs, createdAt: now, exp: pairExp, by: myUid });
                     } catch (x) { $('#sy-exp').textContent = '⚠ could not save the code: ' + x.message; pairCode = ''; return; }
-                    pairUnsub = onValue(ref(database, `${base}/pairing/${pairCode}`), sn => { if (sn.exists()) pairSeen = true; else if (pairSeen === true) pairSeen = 'used'; pairPaint(); });
+                    pairUnsub = onValue(ref(database, `${pBase}/pairing/${pairCode}`), sn => { if (sn.exists()) pairSeen = true; else if (pairSeen === true) pairSeen = 'used'; pairPaint(); });
                     const line = PAIR_OS[pairOs].line(pairCode);
                     loadQr().then(qrcode => { const q = qrcode(0, 'M'); q.addData(line); q.make(); if (PAIR_OS[pairOs].line(pairCode) === line) $('#sy-qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); })
                         .catch(x => { $('#sy-qr').innerHTML = `<span style="font-size:0.72rem;color:var(--muted)">(QR unavailable: ${esc(x.message)})</span>`; });
                     clearInterval(pairTimer); pairTimer = setInterval(() => { pairPaint(); if (Date.now() > pairExp + 60000) clearInterval(pairTimer); }, 20000);
                 }
+                $('#sy-pair-acct').addEventListener('change', () => { if (pairOs) newPairCode(); });
                 $('#sy-os').addEventListener('click', e => { const b = e.target.closest('[data-os]'); if (!b) return; pairOs = b.dataset.os; newPairCode(); });
                 $('#sy-newcode').addEventListener('click', () => { if (pairOs) newPairCode(); });
                 $('#sy-copy').addEventListener('click', async () => {
@@ -1047,11 +1158,11 @@
                 });
                 // 1.0.38: the merged Network card asks which LAN IPs are Systems machines, and opens one here
                 window.__syIpMap = () => { const m = {};
-                    Object.entries(hosts).forEach(([id, h]) => { if (!list[id] || !h) return;
-                        (h.adapters || []).forEach(a => (a.ips || []).forEach(ip => { ip = String(ip).split('/')[0]; if (/^\d+\.\d+\.\d+\.\d+$/.test(ip) && !/^(127|169\.254)\./.test(ip)) m[ip] = id; }));
-                        const t = (h.machine || {}).tailscale || {}; if (t.ip) m[t.ip] = id; });
+                    allItems().forEach(x => { const h = (x.a.hosts || {})[x.hid]; if (!h) return;
+                        (h.adapters || []).forEach(a => (a.ips || []).forEach(ip => { ip = String(ip).split('/')[0]; if (/^\d+\.\d+\.\d+\.\d+$/.test(ip) && !/^(127|169\.254)\./.test(ip)) m[ip] = x.mk; }));
+                        const t = (h.machine || {}).tailscale || {}; if (t.ip) m[t.ip] = x.mk; });
                     return m; };
-                window.__syOpen = id => { if (!list[id]) return; cur = id; try { localStorage.setItem('sy-host', cur); } catch (_) {} $('#sy-set').hidden = true; paint();
+                window.__syOpen = id => { const it = resolveItem(id); if (!it) return; acctFilter = 'all'; cur = it.mk; try { localStorage.setItem('sy-host', cur); } catch (_) {} $('#sy-set').hidden = true; paint();
                     const c = $('#sys-card'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
                 const fbkey = n => String(n).replace(/[^A-Za-z0-9]/g, '_').slice(0, 60);
                 const okeyOf = l => l.os === 'linux' ? 'linux' : (l.os === 'mac' ? 'mac' : 'win');
@@ -1062,7 +1173,7 @@
                     if (ok === 'linux') return action === 'install' ? !!(i.apt || i.pacman) : !!(u.apt || u.pacman || u.cmd);
                     return action === 'install' ? !!(i.winget || i.url) : !!(u.winget || u.cmd);
                 }
-                const catSorted = () => Object.entries(catalog).filter(([, c]) => c && c.name).sort(([, a], [, b]) => (a.order ?? 50) - (b.order ?? 50) || a.name.localeCompare(b.name));
+                const catSorted = (cat) => Object.entries(cat || (activeAcct()?.catalog) || {}).filter(([, c]) => c && c.name).sort(([, a], [, b]) => (a.order ?? 50) - (b.order ?? 50) || a.name.localeCompare(b.name));
                 const SEC = { disk: '🔒 Disk', av: '🛡 AV', firewall: '🧱 Firewall', updates: '⬆ Updates', uac: '👤 UAC', filevault: '🔒 FileVault', gatekeeper: '🚪 Gatekeeper', sip: '🧬 SIP', defender: '🛡 XProtect', screenlock: '⏱ Screen lock', diskfree: '💾 Disk space' };
                 function secDetail(k, s) {
                     const d = s.defender || {}, onoff = v => v === true ? 'on' : v === false ? 'off' : String(v ?? '?');
@@ -1081,12 +1192,12 @@
                         return `<button class="sy-chip ${v === 'ok' ? 'ok' : v === 'warn' ? 'warn' : 'unk'}${secOpen === k ? ' on' : ''}" data-sec="${esc(k)}">${esc(SEC[k] || k)} ${v === 'ok' ? '✅' : v === 'warn' ? '⚠' : '?'}</button>`; }).join('')
                       + `</div>` + (secOpen ? `<div class="cl-sum" style="margin-top:4px">${esc(secDetail(secOpen, s))}</div>` : '');
                 }
-                function appsBlock(h) {
-                    const l = list[cur] || {}, ok = okeyOf(l), inst = h.install || {};
+                function appsBlock(h, curA, hid, l) {
+                    l = l || {}; const ok = okeyOf(l), inst = h.install || {};
                     const pulled = {}; (h.apps || []).forEach(a => { pulled[String(a.want).toLowerCase()] = a; });
-                    const ents = catSorted().filter(([, c]) => c.os && c.os[ok]);
+                    const ents = catSorted((curA || {}).catalog).filter(([, c]) => c.os && c.os[ok]);
                     let o = `<div class="sy-h">Apps${l.local ? ` · installs on ${esc(hubName)} itself are done by hand` : ''}</div>`;
-                    const ap = Object.entries(approvals);
+                    const ap = Object.entries((curA || {}).approvals || {});
                     if (ap.length) o += ap.map(([k, a]) => `<div class="sy-appr">🛡 <b>${esc(a.name)}</b> is new or changed in the catalog - ${esc(hubName)} will not run it until you OK it.<br><span style="color:var(--muted)">${esc(a.summary)}</span>`
                         + (a.refused ? `<br><span style="color:#f87171">⚠ last approve refused: ${esc(a.refused)}</span>` : '')
                         + `<div class="sy-row"><button class="hbtn primary" data-approve="${esc(k)}">Approve installer: ${esc(a.name)}</button><button class="hbtn" data-approve-x="${esc(k)}">Dismiss</button></div></div>`).join('');
@@ -1115,22 +1226,23 @@
                 $('#sy-out').addEventListener('change', e => {
                     const cb = e.target.closest('input[data-app]'); if (!cb) return;
                     const want = cb.checked; cb.checked = !want;              // the box flips only when the next pull says so
-                    const app = cb.dataset.app, host = cur;
-                    if (!confirm(want ? `Install ${app} on ${host}?` : `Uninstall ${app} from ${host}?`)) return;
+                    const app = cb.dataset.app, nm = curName();
+                    if (!confirm(want ? `Install ${app} on ${nm}?` : `Uninstall ${app} from ${nm}?`)) return;
                     cb.disabled = true;
-                    req({ action: want ? 'install' : 'uninstall', host, app }, `${want ? 'Installing' : 'Uninstalling'} ${app} ${want ? 'on' : 'from'} ${host}…`);
+                    req({ action: want ? 'install' : 'uninstall', host: cur, app }, `${want ? 'Installing' : 'Uninstalling'} ${app} ${want ? 'on' : 'from'} ${nm}…`);
                 });
                 $('#sy-out').addEventListener('click', e => {
                     const t = e.target.closest('[data-sec],[data-approve],[data-approve-x],[data-cat-add],[data-cat-panel]'); if (!t) return;
                     if (t.dataset.sec) { secOpen = secOpen === t.dataset.sec ? '' : t.dataset.sec; paint(); return; }
+                    const curA = activeAcct();
                     if (t.dataset.approve) {
-                        const a = approvals[t.dataset.approve]; if (!a) return;
+                        const a = ((curA || {}).approvals || {})[t.dataset.approve]; if (!a) return;
                         if (!confirm(`Approve the installer for ${a.name}?\n\n${a.summary}\n\n${hubName} will run exactly this spec; any later edit needs a new OK.`)) return;
                         t.disabled = true; req(Object.assign({ action: 'approve', name: a.name, specHash: a.specHash }, a.host ? { host: a.host } : {}), `Approving ${a.name}…`); return;   // 1.0.45: host -> a member's phone-home Mac approval rides that Mac's queue to se
                     }
-                    if (t.dataset.approveX) { set(ref(database, `${base}/approvals/${t.dataset.approveX}`), null); return; }
+                    if (t.dataset.approveX && curA) { set(ref(database, `${curA.uid}/console/systems/approvals/${t.dataset.approveX}`), null); return; }
                     if ('catAdd' in t.dataset) return openCatForm(null);
-                    if ('catPanel' in t.dataset) return openCatPanel();
+                    if ('catPanel' in t.dataset) return openCatPanel(false);
                 });
                 // ---- catalog editor (writes <uid>/console/systems/catalog directly + bumps catalogV; the runner re-validates + needs an approval for any new spec)
                 const RX = { name: /^[A-Za-z0-9][A-Za-z0-9 .+_()-]{0,39}$/, pkg: /^[A-Za-z0-9][A-Za-z0-9.+_-]{0,80}$/, silent: /^[A-Za-z0-9 \/\\_=.:,"+-]{0,200}$/, sha: /^[0-9a-fA-F]{64}$/, group: /^[A-Za-z0-9 .+_()\/-]{0,30}$/ };
@@ -1139,10 +1251,12 @@
                             ['uninstall', 'winget', 'winget id to uninstall'], ['uninstall', 'cmd', 'uninstall command (one line)'], ['uninstall', 'apt', 'apt package to remove'], ['uninstall', 'pacman', 'pacman package to remove'], ['uninstall', 'brew', 'brew formula to remove']];
                 let catEdit = null;
                 function openCatForm(key) {
-                    if (!base) { $('#sy-msg').textContent = 'Sign in first.'; return; }
-                    catEdit = key; const c = key ? catalog[key] || {} : { os: { [okeyOf(list[cur] || {})]: true } };
+                    const curA = activeAcct(); if (!curA) { $('#sy-msg').textContent = 'Sign in first.'; return; }
+                    const it = resolveItem(cur), cat = curA.catalog || {};
+                    catEdit = key; const c = key ? cat[key] || {} : { os: { [okeyOf((it && it.l) || {})]: true } };
                     const v = (g, f) => esc(((c[g] || {})[f]) || '');
-                    $('#sy-cat').innerHTML = `<div class="sy-h" style="margin-top:0">${key ? 'Edit' : 'Add'} catalog app</div>
+                    const tag = curA.uid !== SY_OWNER_UID && myUid === SY_OWNER_UID ? ` (${curA.label})` : '';
+                    $('#sy-cat').innerHTML = `<div class="sy-h" style="margin-top:0">${key ? 'Edit' : 'Add'} catalog app${esc(tag)}</div>
                         <label>Name (what the card shows and sends)</label><input type="text" id="sy-c-name" maxlength="40" value="${esc(c.name || '')}">
                         <label>Detection text (matched against installed programs / packages; blank = name)</label><input type="text" id="sy-c-match" maxlength="40" value="${esc(c.match || '')}">
                         <label>Group (optional)</label><input type="text" id="sy-c-group" maxlength="30" value="${esc(c.group || '')}">
@@ -1157,8 +1271,8 @@
                     box.hidden = false;
                     box.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }
-                function readCatForm() {
-                    const g = id => ($('#' + id)?.value || '').trim(), err = [];
+                function readCatForm(curA) {
+                    const g = id => ($('#' + id)?.value || '').trim(), err = [], cat = (curA || {}).catalog || {};
                     const e = { name: g('sy-c-name'), match: g('sy-c-match') || g('sy-c-name'), os: {}, install: {}, uninstall: {} };
                     if (g('sy-c-group')) e.group = g('sy-c-group');
                     if (g('sy-c-note')) e.note = g('sy-c-note').slice(0, 200);
@@ -1179,71 +1293,75 @@
                     if (i.silent && !RX.silent.test(i.silent)) err.push("Silent switches: plain switches only (no ' ; | & $ ` ( ) < >).");
                     if (u.cmd && u.cmd.length > 300) err.push('Uninstall command: max 300 characters.');
                     const k2 = fbkey(e.name);
-                    if (catalog[k2] && k2 !== catEdit) err.push(`${e.name} is already in the catalog.`);
+                    if (cat[k2] && k2 !== catEdit) err.push(`${e.name} is already in the catalog.`);
                     return { e, err, k2 };
                 }
-                async function bumpCat() { catV = Date.now(); await set(ref(database, `${base}/catalogV`), catV); }
-                function openCatPanel() {
-                    if (!base) { $('#sy-msg').textContent = 'Sign in first.'; return; }
+                async function bumpCat(curA) { if (!curA) return; curA.catV = Date.now(); await set(ref(database, `${curA.uid}/console/systems/catalogV`), curA.catV); }
+                function openCatPanel(refresh) {
+                    const curA = activeAcct(); if (!curA) { $('#sy-msg').textContent = 'Sign in first.'; return; }
                     const box = $('#sy-cat');
-                    if (!box.hidden && box.dataset.view === 'panel') { box.hidden = true; box.dataset.view = ''; return; }
+                    if (!refresh && !box.hidden && box.dataset.view === 'panel') { box.hidden = true; box.dataset.view = ''; return; }
                     catEdit = null;
-                    const rows = catSorted();
+                    const rows = catSorted(curA.catalog);
+                    const tag = curA.uid !== SY_OWNER_UID && myUid === SY_OWNER_UID ? ` (${curA.label})` : '';
                     const sum = c => { const i = c.install || {}, u = c.uninstall || {}; return [i.winget && 'winget ' + i.winget, i.url && 'download ' + (i.url.split('/')[2] || ''), i.apt && 'apt ' + i.apt, i.pacman && 'pacman ' + i.pacman, i.brew && 'brew ' + i.brew, i.cask && 'cask ' + i.cask].filter(Boolean).join(', ') || 'no installer'
                         + ((u.winget || u.cmd || u.apt || u.pacman || u.brew) ? '' : ' · no uninstall'); };
-                    box.innerHTML = `<div class="sy-h" style="margin-top:0">📦 Catalog · ${rows.length} apps</div>`
+                    box.innerHTML = `<div class="sy-h" style="margin-top:0">📦 Catalog${esc(tag)} · ${rows.length} apps</div>`
                         + rows.map(([k, c], n) => `<div class="sy-cat-row"><span class="n"><b>${esc(c.name)}</b> <span class="d" style="color:var(--muted)">${esc(Object.keys(c.os || {}).map(x => OSN[x] || x).join('/'))} · ${esc(sum(c))}</span></span>`
                             + `<button class="hbtn" data-cm="up" data-k="${esc(k)}"${n ? '' : ' disabled'}>↑</button><button class="hbtn" data-cm="down" data-k="${esc(k)}"${n < rows.length - 1 ? '' : ' disabled'}>↓</button>`
                             + `<button class="hbtn" data-cm="edit" data-k="${esc(k)}">✎</button><button class="hbtn" data-cm="del" data-k="${esc(k)}" style="color:#e05555">🗑</button></div>`).join('')
                         + `<div class="sy-row"><button class="hbtn" data-cat-add2>➕ Add app</button><button class="hbtn" id="sy-c-cancel">Close</button></div>`;
                     box.dataset.view = 'panel';
                     box.hidden = false;
-                    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    if (!refresh) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }
                 $('#sy-cat').addEventListener('click', async e => {
                     const t = e.target.closest('button'); if (!t) return;
                     if (t.id === 'sy-c-cancel') { $('#sy-cat').hidden = true; $('#sy-cat').dataset.view = ''; catEdit = null; return; }
                     if ('catAdd2' in t.dataset) return openCatForm(null);
+                    const curA = activeAcct(); if (!curA) return;
+                    const cat = curA.catalog || {}, cBase = `${curA.uid}/console/systems`;
                     if (t.id === 'sy-c-save') {
-                        const { e: ent, err, k2 } = readCatForm();
+                        const { e: ent, err, k2 } = readCatForm(curA);
                         if (err.length) { $('#sy-c-err').innerHTML = err.map(esc).join('<br>'); return; }
-                        const old = catEdit ? catalog[catEdit] || {} : null;
-                        ent.order = old ? (old.order ?? 50) : Math.max(0, ...Object.values(catalog).map(c => c.order || 0)) + 10;
+                        const old = catEdit ? cat[catEdit] || {} : null;
+                        ent.order = old ? (old.order ?? 50) : Math.max(0, ...Object.values(cat).map(c => c.order || 0)) + 10;
                         ent.updatedAt = Date.now();
                         t.disabled = true;
                         try {
-                            await set(ref(database, `${base}/catalog/${k2}`), ent);
-                            if (catEdit && catEdit !== k2) await set(ref(database, `${base}/catalog/${catEdit}`), null);
-                            await bumpCat();
-                            $('#sy-cat').hidden = true; catEdit = null;
+                            await set(ref(database, `${cBase}/catalog/${k2}`), ent);
+                            if (catEdit && catEdit !== k2) await set(ref(database, `${cBase}/catalog/${catEdit}`), null);
+                            await bumpCat(curA);
+                            $('#sy-cat').hidden = true; $('#sy-cat').dataset.view = ''; catEdit = null;
                             $('#sy-msg').textContent = `Saved ${ent.name} - Pull to check it.`; setTimeout(() => { $('#sy-msg').textContent = ''; }, 6000);
                         } catch (x) { $('#sy-c-err').textContent = 'Save failed: ' + x.message; t.disabled = false; }
                         return;
                     }
                     const k = t.dataset.k, cm = t.dataset.cm; if (!k || !cm) return;
                     if (cm === 'edit') return openCatForm(k);
-                    if (cm === 'del') { if (!confirm(`Remove ${catalog[k]?.name || k} from the catalog? (Nothing is uninstalled anywhere.)`)) return; await set(ref(database, `${base}/catalog/${k}`), null); await bumpCat(); return openCatPanel(); }
-                    const rows = catSorted().map(([kk]) => kk), i = rows.indexOf(k), j = cm === 'up' ? i - 1 : i + 1;
+                    if (cm === 'del') { if (!confirm(`Remove ${cat[k]?.name || k} from the catalog? (Nothing is uninstalled anywhere.)`)) return; await set(ref(database, `${cBase}/catalog/${k}`), null); await bumpCat(curA); return openCatPanel(true); }
+                    const rows = catSorted(cat).map(([kk]) => kk), i = rows.indexOf(k), j = cm === 'up' ? i - 1 : i + 1;
                     if (i < 0 || j < 0 || j >= rows.length) return;
                     [rows[i], rows[j]] = [rows[j], rows[i]];
-                    for (let n = 0; n < rows.length; n++) if ((catalog[rows[n]].order ?? -1) !== (n + 1) * 10) await set(ref(database, `${base}/catalog/${rows[n]}/order`), (n + 1) * 10);
-                    await bumpCat(); openCatPanel();
+                    for (let n = 0; n < rows.length; n++) if ((cat[rows[n]].order ?? -1) !== (n + 1) * 10) await set(ref(database, `${cBase}/catalog/${rows[n]}/order`), (n + 1) * 10);
+                    await bumpCat(curA); openCatPanel(true);
                 });
                 // 1.0.33 SETTINGS (svc-systems 1.6): gear -> label/note/order/apps/checks/alerts/Remove -> req {action:'settings'} (svc whitelists every key)
                 const PRESETS = { 'field kit': 'PRAESENSA|Dante Controller|Bonjour|Tailscale|OpenSSH|Chrome|Edge|Firefox', 'server': 'Tailscale|OpenSSH|Docker Desktop|Python|Git|Chrome', 'linux': 'tailscale|openssh-server|python3|docker|git' };
                 function openSettings() {
                     const box = $('#sy-set');
                     if (!box.hidden) { box.hidden = true; return; }
-                    const l = list[cur]; if (!l) { $('#sy-msg').textContent = 'Sign in first.'; return; }
+                    const it = resolveItem(cur); if (!it || !it.l) { $('#sy-msg').textContent = 'Sign in first.'; return; }
+                    const l = it.l, curMember = it.isExt || member;
                     box.className = 'sy-set';
-                    box.innerHTML = `<div class="sy-h" style="margin-top:0">Settings · ${esc(cur)}</div>
-                        <label>Label</label><input type="text" id="sy-s-label" maxlength="40" value="${esc(l.label || cur)}">
+                    box.innerHTML = `<div class="sy-h" style="margin-top:0">Settings · ${esc(it.hid)}${it.isExt ? ` (${esc(it.a.label)})` : ''}</div>
+                        <label>Label</label><input type="text" id="sy-s-label" maxlength="40" value="${esc(l.label || it.hid)}">
                         <label>Note</label><input type="text" id="sy-s-note" maxlength="120" value="${esc(l.note || '')}">
                         <label>Order (lower = first)</label><input type="number" id="sy-s-order" min="0" max="99" value="${esc(l.order ?? 9)}">
                         <label>Apps to check (separate with |)</label><textarea id="sy-s-apps" maxlength="400">${esc(l.apps || '')}</textarea>
                         <div class="sy-row">${Object.keys(PRESETS).map(k => `<button class="hbtn" data-preset="${esc(k)}">${esc(k)}</button>`).join('')}</div>
                         <label>Uptime checks</label><select id="sy-s-every">${[[0, 'off'], [1, 'every 1 min'], [5, 'every 5 min'], [15, 'every 15 min'], [60, 'every 60 min']].map(([v, t]) => `<option value="${v}"${(l.checkEvery ?? 5) === v ? ' selected' : ''}>${t}</option>`).join('')}</select>
-                        ${(l.local || member) ? '' : `<label style="display:flex;gap:8px;align-items:center;font-size:0.8rem;color:var(--text)"><input type="checkbox" id="sy-s-alerts"${l.alerts ? ' checked' : ''}> Telegram alert when it goes down / comes back</label>`}
+                        ${(l.local || curMember) ? '' : `<label style="display:flex;gap:8px;align-items:center;font-size:0.8rem;color:var(--text)"><input type="checkbox" id="sy-s-alerts"${l.alerts ? ' checked' : ''}> Telegram alert when it goes down / comes back</label>`}
                         <div class="sy-row"><button class="hbtn primary" id="sy-s-save">Save</button><button class="hbtn" id="sy-s-cancel">Cancel</button>${l.local ? '' : '<button class="hbtn" id="sy-s-remove" style="margin-left:auto;color:#e05555">Remove</button>'}</div>`;
                     box.hidden = false;
                 }
@@ -1252,7 +1370,7 @@
                     const t = e.target;
                     if (t.dataset.preset) { $('#sy-s-apps').value = PRESETS[t.dataset.preset]; return; }
                     if (t.id === 'sy-s-cancel') { $('#sy-set').hidden = true; return; }
-                    if (t.id === 'sy-s-remove') { if (confirm(`Remove ${cur} from the card? (Nothing changes on the machine.)`)) { req({ action: 'remove', host: cur }, `Removing ${cur}…`); $('#sy-set').hidden = true; } return; }
+                    if (t.id === 'sy-s-remove') { if (confirm(`Remove ${curName()} from the card? (Nothing changes on the machine.)`)) { req({ action: 'remove', host: cur }, `Removing ${curName()}…`); $('#sy-set').hidden = true; } return; }
                     if (t.id === 'sy-s-save') {
                         const st = { label: $('#sy-s-label').value.trim(), note: $('#sy-s-note').value.trim(), order: parseInt($('#sy-s-order').value, 10) || 0,
                                      apps: $('#sy-s-apps').value.split('|').map(x => x.trim()).filter(Boolean).join('|'), checkEvery: parseInt($('#sy-s-every').value, 10) || 0 };
@@ -1261,31 +1379,55 @@
                         $('#sy-set').hidden = true;
                     }
                 });
-                $('#sy-ping').addEventListener('click', () => req({ action: 'ping', host: cur }, `Pinging ${cur}…`));
-                setInterval(() => { if (Object.keys(hosts).length) paint(); }, 60000);
+                $('#sy-ping').addEventListener('click', () => req({ action: 'ping', host: cur }, `Pinging ${curName()}…`));
+                setInterval(() => { if (allItems().length || Object.keys(knocks).length) paint(); }, 15000);
                 paint();
+                function subscribeAcct(uid, label, order, primary) {
+                    if (accts[uid]) return;
+                    const a = accts[uid] = { uid, label, order, list: {}, hosts: {}, uptime: {}, catalog: {}, catV: 0, approvals: {}, peers: {}, powerCaps: {}, powerState: {}, live: {}, metaHost: '' };
+                    const b = `${uid}/console/systems`;
+                    onValue(ref(database, `${uid}/console/meta/host`), s => { a.metaHost = s.val() || ''; if (primary) metaHost = a.metaHost; paint(); });
+                    onValue(ref(database, `${b}/list`), s => { if (primary) syWait = false; a.list = s.val() || {}; paint(); window.__paintNet && window.__paintNet(); }, () => { if (primary) syWait = false; paint(); });
+                    onValue(ref(database, `${b}/hosts`), s => { a.hosts = s.val() || {}; paint(); window.__paintNet && window.__paintNet(); });
+                    onValue(ref(database, `${b}/uptime`), s => { a.uptime = s.val() || {}; paint(); });
+                    onValue(ref(database, `${b}/catalog`), s => { a.catalog = s.val() || {}; paint(); if (!$('#sy-cat').hidden && !catEdit && activeAcct()?.uid === uid) openCatPanel(true); });
+                    onValue(ref(database, `${b}/catalogV`), s => { a.catV = s.val() || 0; });
+                    onValue(ref(database, `${b}/approvals`), s => { a.approvals = s.val() || {}; paint(); });
+                    onValue(ref(database, `${b}/powerCaps`), s => { a.powerCaps = s.val() || {}; paint(); });
+                    onValue(ref(database, `${b}/power`), s => { a.powerState = s.val() || {}; paint(); });
+                    onValue(ref(database, `${b}/live`), s => { a.live = s.val() || {}; paint(); });   // 1.0.73 Pi droplet-power live_loop
+                    if (primary) {
+                        onValue(ref(database, `${b}/peers`), s => { a.peers = s.val() || {}; paint(); });
+                        onValue(ref(database, `${b}/virt/se`), s => { virt = s.val() || {}; virtPend = {}; paintVirt(); });   // 1.0.75 svc-systems 1.16
+                        onValue(ref(database, `${b}/add`), s => { const ad = s.val(); if (ad && Date.now() - ad.at < 600000) $('#sy-addmsg').textContent = (ad.state === 'done' ? '✅ ' : ad.state === 'paired' ? '⏳ ' : '⚠ ') + ad.msg; });
+                    }
+                }
                 onAuthStateChanged(auth, u => {
                     if (!u) return;
                     base = `${u.uid}/console/systems`; jobsBase = `${u.uid}/console`; myUid = u.uid;
-                    if (!Object.keys(list).length) { syWait = true; paint(); }
+                    if (!allItems().length) { syWait = true; paint(); }
                     // 1.0.36: kdaemon = a member's assistant PC runs the requests (jobs); anything else = the owner's svc-systems (req)
                     onValue(ref(database, `${u.uid}/console/meta/daemonKind`), s => { member = s.val() === 'kdaemon' && u.uid !== SY_OWNER_UID; paint(); });   // 1.0.59: the owner's machines are run by svc-systems even now that se's console daemon is a kdaemon (0.2.44) - without this the owner's card hid itself and Pull went to jobs
-                    onValue(ref(database, `${u.uid}/console/meta/host`), s => { metaHost = s.val() || ''; paint(); });
                     let sysKind = false, sysAbil = false;   // either announcement counts: the 0.3/0.4 line (capabilities.kinds) or the one daemon 0.2.35+ (abilities.tools)
                     onValue(ref(database, `${u.uid}/console/meta/capabilities/kinds`), s => { const k = s.val(); sysKind = Object.values(k || {}).includes('systems'); sysAgent = sysKind || sysAbil; paint(); });   // 1.0.43
                     onValue(ref(database, `${u.uid}/console/meta/abilities/tools`), s => { const k = s.val(); sysAbil = Object.values(k || {}).includes('systems'); sysAgent = sysKind || sysAbil; paint(); });
-                    onValue(ref(database, `${base}/list`), s => { syWait = false; list = s.val() || {}; paint(); window.__paintNet && window.__paintNet(); }, () => { syWait = false; paint(); });
-                    onValue(ref(database, `${base}/hosts`), s => { hosts = s.val() || {}; paint(); window.__paintNet && window.__paintNet(); });
-                    onValue(ref(database, `${base}/uptime`), s => { uptime = s.val() || {}; paint(); });
-                    onValue(ref(database, `${base}/catalog`), s => { catalog = s.val() || {}; paint(); if (!$('#sy-cat').hidden && !catEdit) openCatPanel(); });
-                    onValue(ref(database, `${base}/catalogV`), s => { catV = s.val() || 0; });
-                    onValue(ref(database, `${base}/approvals`), s => { approvals = s.val() || {}; paint(); });
-                    onValue(ref(database, `${base}/peers`), s => { peers = s.val() || {}; paint(); });
-                    onValue(ref(database, `${base}/powerCaps`), s => { powerCaps = s.val() || {}; paint(); });
-                    onValue(ref(database, `${base}/power`), s => { powerState = s.val() || {}; paint(); });
-                    onValue(ref(database, `${base}/virt/se`), s => { virt = s.val() || {}; virtPend = {}; paintVirt(); });   // 1.0.75 svc-systems 1.16
-                    onValue(ref(database, `${base}/live`), s => { live = s.val() || {}; paint(); });   // 1.0.73 Pi droplet-power live_loop
-                    onValue(ref(database, `${base}/add`), s => { const a = s.val(); if (a && Date.now() - a.at < 600000) $('#sy-addmsg').textContent = (a.state === 'done' ? '✅ ' : a.state === 'paired' ? '⏳ ' : '⚠ ') + a.msg; });
+                    if (u.uid === SY_OWNER_UID) {
+                        // 1.0.78: owner sees & controls managed accounts + Knock/Approve banner + Account picker in Add-a-machine
+                        SY_MANAGED.forEach(m => subscribeAcct(m.uid, m.label, m.order, m.uid === u.uid));
+                        const aw = $('#sy-pair-acct-wrap'), sel = $('#sy-pair-acct');
+                        if (aw && sel) {
+                            sel.innerHTML = SY_MANAGED.map(m => `<option value="${esc(m.uid)}">${esc(m.label)}</option>`).join('');
+                            aw.hidden = false;
+                        }
+                        onValue(ref(database, `${base}/knocks`), s => { knocks = s.val() || {}; paintKnocks(); });
+                        onValue(ref(database, `${base}/extraAccounts`), s => {
+                            Object.entries(s.val() || {}).forEach(([euid, info], idx) => {
+                                if (euid && info && info.label) subscribeAcct(euid, String(info.label), info.order ?? (10 + idx), false);
+                            });
+                        });
+                    } else {
+                        subscribeAcct(u.uid, '', 1, true);
+                    }
                 });
             </script>
 
