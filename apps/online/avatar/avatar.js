@@ -457,7 +457,7 @@
       const pv = this._rot(piv[0], piv[1], pz, yawA, pitA), pdx = pv[0] - piv[0], pdy = pv[1] - piv[1];
       const cr = Math.cos(P.roll * 0.35), sr = Math.sin(P.roll * 0.35);
       const fb = !!(this.rig && this.rig.fullbody);
-      const breathAmp = (fb ? 4 : 5) * K;
+      const breathAmp = (fb ? 3 : 5) * K;
       const breathLift = -P.breath * breathAmp;
       const bodyBreathScale = (P.breath * breathAmp) / Math.max(this.H - piv[1], 1);
       const mo = P.open * this.rig.mouth.max_open, my = this.mouthY, mcx = this.lineC || 612 * K;
@@ -471,7 +471,8 @@
       const headXY = (x, y, zz, ya, pa, rl, sx) => {          // the head transform for one rest point (shared by the seam blend)
         const r = this._rot(x, y, zz, ya, pa); let X2 = r[0] - pdx, Y2 = r[1] - pdy;
         const c2 = Math.cos(rl * 0.35), s2 = Math.sin(rl * 0.35), ox = (X2 - piv[0]) * HS, oy = (Y2 - piv[1]) * HS;
-        return [piv[0] + ox * c2 - oy * s2 + sx + P.bodyYaw * 14 * K, piv[1] + ox * s2 + oy * c2 + breathLift];
+        const hShift = fb ? 0 : (sx + P.bodyYaw * 14 * K);    // 2026-11-28: keep full-body head anchored straight over the neck
+        return [piv[0] + ox * c2 - oy * s2 + hShift, piv[1] + ox * s2 + oy * c2 + breathLift];
       };
       const BH = this.rig.depth.front_hair || { zScale: 1, zOff: 22 * K };   // hair crossing the cut is front hair: blend at its depth
       const form = P.form, smile = P.smile;
@@ -492,11 +493,14 @@
           // rise by the exact same breathLift as the head (was fixed 0.012*H = 19.4 px vs head's 5 px -> 14 px neck accordion).
           const top = fb ? clamp((by - y) / Math.max(by - piv[1], 1), 0, 1) : clamp((by - y) / (720 * K), 0, 1.2);
           y = by - (by - y) * (1 + bodyBreathScale);
-          // body twist: shoulders follow the head a little, with a slight horizontal squash toward the turn; weight shift
-          // (P.sx) leans the upper body more than the legs (matched closely to head shift on full-body so neck doesn't shear)
-          const bExp = fb ? 0.003 : 0.006, bYawX = fb ? 14 : 40, bSx = fb ? 1.0 : 0.6;
-          x = bpx + (x - bpx) * (1 + P.breath * bExp) * (1 - Math.abs(P.bodyYaw) * 0.04 * top) + P.bodyYaw * bYawX * K * top + P.sx * bSx * top;
-          if (p.key === 'neck') { x += pdx * 0.25 + P.yaw * (fb ? 4 : 10) * K; }
+          // 2026-11-28 straight full-body fix (L: "neck is crooked, body needs to be straight"): on full-body rigs,
+          // keep the torso vertically straight (gentle breathing only, zero diagonal P.sx / P.bodyYaw lean or neck shear).
+          if (fb) {
+            x = bpx + (x - bpx) * (1 + P.breath * 0.0025);
+          } else {
+            x = bpx + (x - bpx) * (1 + P.breath * 0.006) * (1 - Math.abs(P.bodyYaw) * 0.04 * top) + P.bodyYaw * 40 * K * top + P.sx * 0.6 * top;
+            if (p.key === 'neck') { x += pdx * 0.25 + P.yaw * 10 * K; }
+          }
           // seam hiding: the band just under the head/body cut (where long hair crosses it) blends into the head's motion,
           // so hair stays continuous during turns instead of tearing at the cut line
           if (this.cutX) {
@@ -555,7 +559,7 @@
         const cr2 = rl === P.roll ? cr : Math.cos(rl * 0.35), sr2 = rl === P.roll ? sr : Math.sin(rl * 0.35);
         const ox = (X2 - piv[0]) * HS, oy = (Y2 - piv[1]) * HS;
         X2 = piv[0] + ox * cr2 - oy * sr2; Y2 = piv[1] + ox * sr2 + oy * cr2;
-        out[i * 2] = X2 + sx + P.bodyYaw * 14 * K; out[i * 2 + 1] = Y2 + breathLift;
+        out[i * 2] = X2 + (fb ? 0 : (sx + P.bodyYaw * 14 * K)); out[i * 2 + 1] = Y2 + breathLift;
       }
     }
 
