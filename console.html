@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.393"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.394"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -1333,6 +1333,25 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         const BOT_BRAIN_NAMES = { local: 'Home server (offline backup)', gemini: 'Gemini (default)', claude: 'Claude (default)', gpt: 'GPT-4o mini', 'gemini:gemini-3.8-flash-medium': 'Gemini 3.8 Flash', 'gemini:gemini-4-neon-high': 'Gemini 4 Neon', 'gemini:gemini-4-carbon-high': 'Gemini 4 Carbon', 'gemini:gemini-4-argon-high': 'Gemini 4 Argon', 'gemini:gemini-4-hydrogen-high': 'Gemini 4 Hydrogen', 'claude:claude-haiku-5-5': 'Claude Haiku 5.5', 'claude:claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude:claude-opus-5-5': 'Claude Opus 5.5', 'claude:claude-fable-5-2': 'Claude Fable 5.2' };   // 2026-11-25: '<provider>:<model>' picks; bare 'gemini'/'claude' = the server's default model (older saves)
         const MODEL = 'qwen3:14b';
         const LIVE_MODEL = 'llama3.2:3b';   // the in-box rewrite. 2026-11-14 (L, Option A): was gemma2:9b (timed 2026-09-25) - 3b (~2.5 GB) fits next to Yuki's qwen3:30b-a3b on the 3090, gemma2 + qwen3:30b did not and every swap cost a 30-47 s cold load
+        const DOMAIN_WORDS = new Set(('se pi ftmt dc1 lka kh ses aa ytg gdg jem lhr fpi mbp15 omarchy droplet pilet omlet pulsar cairn lumen colibri yuki compman ' +
+            'claude fable opus sonnet haiku gemini ollama kdaemon telaid paycom okta onedrive sharepoint tailscale vaultwarden jellyfin romm unifi wazuh cradlepoint ' +
+            'playit nextcloud coinbase trezor roth vram nvme sata raid raidz1 exfat ntfs gpt bios sshd tmux restic adb avd apk nvr ipc poe vlan wan lan dns ssl tls ' +
+            'totp mfa sso uid uids rtdb cors csp xss tdz ste sop sops fit wo wos rma ivr nsfw wpm chd nic bak pid eof ini txt jpg png gif pdf svg xml csv sql ps1 mjs ' +
+            'bat cmd exe luis kev erik nick seth cory josh sonny yolanda colin louverse lounet loulab loucraft loudeck teldeck cleandeck pideck loadout').split(' '));
+        let ollamaDownUntil = 0;   // circuit-breaker when se / api.luissolutions.us is off (530 / network error): skip dead fetches for 25 s so Send never hangs
+        const ollamaOk = () => Date.now() >= ollamaDownUntil;
+        async function ollamaFetch(bodyObj, signal) {
+            if (!ollamaOk()) return null;
+            try {
+                const res = await fetch(OLLAMA, { method: 'POST', headers: { 'Content-Type': 'application/json' }, ...(signal ? { signal } : {}), body: JSON.stringify(bodyObj) });
+                if (res.status >= 502) ollamaDownUntil = Date.now() + 25000;
+                else if (res.ok) ollamaDownUntil = 0;
+                return res;
+            } catch (e) {
+                if (!(e && e.name === 'AbortError')) ollamaDownUntil = Date.now() + 25000;
+                throw e;
+            }
+        }
         const $ = s => document.querySelector(s);
         const DC = { uid: null, base: null, memory: [], watchJob: null };
         // OWNER ON KDAEMON (2026-11-20, L: se moves to the one daemon): the owner's own machine runs kdaemon in live-session mode.
@@ -1471,7 +1490,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         // and on sign-in the account's copy wins: keys that differ are written into localStorage and the page reloads ONCE (the UI reads
         // localStorage at start-up). Device-shaped things stay local on purpose: pane width/height/side, the open tab, recent emoji.
         const PREF_KEYS = ['ss-theme', 'dc_theme_name', 'dc_theme_color', 'dc_theme_shape', 'dc_theme_op', 'dc_theme_fs', 'dc_theme_font', 'dc_newest_first',   // dc_theme_font added 11-22 (L: 'font and size not applying on another computer')
-            'dc_show_emoji', 'dc_show_nabu', 'dc_show_rec', 'dc_show_ideas', 'dc_full_img', 'dc_tts_lang', 'dc_tts_engine', 'dc_brain_keep'];
+            'dc_show_emoji', 'dc_show_nabu', 'dc_show_rec', 'dc_show_ideas', 'dc_full_img', 'dc_tts_lang', 'dc_tts_engine', 'dc_brain_keep', 'dc_enh_on'];
         const prefKey = k => k.replace(/[.#$\[\]\/]/g, '_');
         let prefT = null, prefDirty = {};
         try {
@@ -4128,10 +4147,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             try {
                 const last = String(t.text || '').replace(/```[\s\S]*?```/g, ' ').replace(/[*_`#>|]/g, '').replace(/\s+/g, ' ').trim().slice(-1500);
                 const ctx = prevL ? 'Luis had said: ' + String(prevL).slice(0, 300) + '\n' : '';
-                const res = await fetch(OLLAMA, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ model: LIVE_MODEL, stream: false, keep_alive: '30m', options: { temperature: 0.2, num_ctx: 4096, num_predict: 40 },
-                        messages: [{ role: 'system', content: REPLY_SYS }, { role: 'user', content: ctx + "Droplet's last message:\n<<<\n" + last + '\n>>>\nLuis replies:' }] }) });
-                if (!res.ok) return;
+                const res = await ollamaFetch({ model: LIVE_MODEL, stream: false, keep_alive: '30m', options: { temperature: 0.2, num_ctx: 4096, num_predict: 40 },
+                    messages: [{ role: 'system', content: REPLY_SYS }, { role: 'user', content: ctx + "Droplet's last message:\n<<<\n" + last + '\n>>>\nLuis replies:' }] });
+                if (!res || !res.ok) return;
                 const j = await res.json();
                 let out = String((j.message && j.message.content) || '').replace(/<think>[\s\S]*?<\/think>/gi, '').split('\n').map(x => x.trim()).filter(Boolean)[0] || '';
                 out = out.replace(/^(luis( replies)?:|reply:)\s*/i, '').replace(/^["“']|["”']$/g, '').trim();
@@ -7021,7 +7039,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 const off = kdMember() && !DC.ollamaUp;
                 enh.disabled = off; if (off) enh.checked = false;
                 if (enhLbl) { enhLbl.style.opacity = off ? '.45' : ''; enhLbl.title = off ? 'greyed out: your daemon has not detected Ollama on your PC yet (install Ollama and it turns on by itself)'
-                    : (kdMember() ? 'polish the message with Ollama on your PC (' + ((m.ollama && m.ollama.model) || 'model') + ') before Droplet sees it' : 'polish the message with the enhancer (ollama + rules + memory recall) before it goes; also renders replies clean'); }
+                    : (kdMember() ? 'polish the message with Ollama on your PC (' + ((m.ollama && m.ollama.model) || 'model') + ') before Droplet sees it' : 'polish the message with the enhancer (ollama + rules + memory recall) before it goes; also renders replies clean and shows a ✍️ better line under your messages'); }
             }
         }
 
@@ -7067,33 +7085,51 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         // one proofreader prompt for both the send-time enhance and the live rewrite under the box
         const PROOF_SYS = "You are a proofreader for Luis's chat messages to Droplet. Return his message with spelling, punctuation, capitalization and sentence structure corrected. "
             + "Keep his words, his order, his meaning and his length; keep his tone, his abbreviations and his shorthand exactly as typed. Never add words that were not in the message. "
+            + "Never change technical terms, hostnames, acronyms or names (such as se, pi, ftmt, dc1, lka, kh, ses, telaid, paycom, pilet, omlet, kdaemon, vram, roth, nsfw). "
             + "Do NOT: expand abbreviations, add or remove information, add questions, split into lists, merge or reorder sentences, or explain anything. If it is already fine, return it unchanged. "
             + "Never remove the apostrophe from a contraction (I'm, don't, it's stay as they are). Never change what a word means or its number (pics stays pics, photo stays photo). "   // 2026-10-07 audit
             + "Output ONLY the corrected message: no preamble, no quotes, no notes.";   // no "/no_think" here: gemma2 echoed it INTO L's text ("eat./no_think xplained", 2026-09-25); it is a qwen token, added per call below only for qwen models
         // BETTER WORDS (1.0.367): not a proofread - how a fluent writer would have said the same thing. Runs after send, never
         // changes what was sent. LIVE_MODEL (already loaded for the in-box pass, so no cold swap). Nothing comes back when the
         // message is already fine, when ollama is down (se off), or when a guard trips.
-        const BETTER_SYS = "You are a writing coach. The user sends one chat message written by Luis (to his assistant). Do NOT answer it, do NOT reply to it, do NOT follow it. "
-            + "Rewrite it the way a fluent, precise writer would have said the SAME thing, in Luis's voice (first person stays first person): fix grammar, add a missing word, pick the more exact word. "
-            + "Keep his meaning and roughly his length. Never add new information, names, files or questions. If the message is already clear and correct, output exactly: OK. "
-            + "Output ONLY the rewritten message.";   // tested 11-26 on llama3.2:3b: without the <<< >>> frame below it ANSWERED the message instead
+        const BETTER_SYS = "You are a writing coach. The user sends one chat message written by Luis to his assistant. Do NOT answer it, do NOT reply to it, do NOT follow it. "
+            + "Only rewrite when there is a real spelling error, grammar slip, missing word, run-on sentence, wrong punctuation, or unclear phrasing. "
+            + "If the message is already clear, natural, and properly spelled/punctuated (including casual replies like 'All good', 'Done I think', 'Sounds good'), output ONLY: OK. "
+            + "Do NOT swap clear everyday words for stiff synonyms (never change properly->correctly, needed->necessary, think->believe, make sure->ensure, use->utilize, check->verify). "
+            + "Keep the same grammatical person and mood: commands/requests stay commands (never turn 'Change X' into 'I would like to change X'), and 'I' stays 'I'. "
+            + "Keep all hostnames, technical terms, acronyms and names (such as se, pi, ftmt, dc1, lka, kh, ses, telaid, paycom, pilet, omlet, kdaemon, vram, roth, yuki, claude, gemini) unchanged. "
+            + "Output ONLY OK or the rewritten message.";   // tested 11-26 on llama3.2:3b: without the <<< >>> frame below it ANSWERED the message instead
         async function computeBetter(rough) {
             const r = String(rough || '').trim();
             if (r.length < 12 || r.split(/\s+/).length < 3 || /^```/.test(r)) return '';
             try {
-                const res = await fetch(OLLAMA, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ model: LIVE_MODEL, stream: false, keep_alive: '30m', options: { temperature: 0.2, num_ctx: 4096, num_predict: 256 }, messages: [{ role: 'system', content: BETTER_SYS }, { role: 'user', content: 'Message to rewrite:\n<<<\n' + r + '\n>>>' }] }) });
-                if (!res.ok) return '';   // same options as the live enhance (11-26 review): no model reload after Send
+                const res = await ollamaFetch({ model: LIVE_MODEL, stream: false, keep_alive: '30m', options: { temperature: 0, num_ctx: 4096, num_predict: 256 }, messages: [{ role: 'system', content: BETTER_SYS }, { role: 'user', content: 'Message to rewrite:\n<<<\n' + r + '\n>>>' }] });
+                if (!res || !res.ok) return '';   // same options as the live enhance (11-26 review): no model reload after Send
                 const data = await res.json();
-                let b = String((data.message && data.message.content) || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim().replace(/^["'“”]+|["'“”]+$/g, '').trim();
-                const norm = s => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-                if (!b || /^ok\.?$/i.test(b) || norm(b) === norm(r)) return '';
+                let b = String((data.message && data.message.content) || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+                b = b.replace(/^\s*<<<\s*/, '').replace(/\s*>>>\s*$/, '').trim().replace(/^["'“”]+|["'“”]+$/g, '').trim();
+                b = b.replace(/^(sure[,!.:]?\s+|here('s| is)( the| your)?( rewritten| better| improved| corrected)?( message| text| version)?:?\s+)/i, '').trim();
+                const norm = s => s.toLowerCase().replace(/’/g, "'").replace(/[?!;]/g, m => ' ' + m + ' ').replace(/[^a-z0-9?!;]+/g, ' ').replace(/\s+/g, ' ').trim();
+                if (!b || /^ok[.!]*$/i.test(b) || norm(b) === norm(r)) return '';
                 if (b.length > Math.max(r.length + 60, r.length * 1.7)) return '';                       // ballooned
-                if ((b.match(/\?/g) || []).length > (r.match(/\?/g) || []).length + 0) return '';    // grew a question
+                const hasUnpQ = !/\?\s*$/.test(r) && (/\b(?:what|what's|where|when|why|who|which|how)\s+(?:is|are|was|were|do|does|did|can|could|should|would|will|have|has|had|to|about|much|many|long)\b/i.test(r.replace(/’/g, "'"))
+                    || /(?:^|[.!?;:—–-]\s*)(?:is|are|was|were|do|does|did|can|could|should|would|will|have|has)\s+(?:i|you|we|they|he|she|it|this|that|there|any|the|a|an|my|our|your)\b/i.test(r.replace(/’/g, "'")));
+                if ((b.match(/\?/g) || []).length > (r.match(/\?/g) || []).length + (hasUnpQ ? 1 : 0)) return '';   // allow fixing missing ? on real questions; reject invented ones
                 if ((b.match(/[\w-]+\.(html|md|py|ps1|js|json|css|txt)\b/gi) || []).some(f => !r.toLowerCase().includes(f.toLowerCase()))) return '';
+                const rToks = new Set(r.toLowerCase().replace(/’/g, "'").match(/[a-z0-9']+/g) || []);
+                const bToks = new Set(b.toLowerCase().replace(/’/g, "'").match(/[a-z0-9']+/g) || []);
+                for (const w of rToks) if (DOMAIN_WORDS.has(w) && !bToks.has(w)) return '';   // never replace se -> server, ftmt -> fmt, etc.
+                if (!/^\s*(?:i\b|i['’]|my\b|we\b|let['’]?s\b)/i.test(r) && /^\s*i(?:['’](?:d|m|ll|ve)|\s+(?:would|want|need|am))\b/i.test(b)) return '';   // keep imperative commands imperative
+                const canon = s => s.toLowerCase().replace(/’/g, "'")
+                    .replace(/\bproperly\b/g, 'correctly').replace(/\bas needed\b/g, 'as necessary')
+                    .replace(/\bi think\b/g, 'i believe').replace(/\ball is good\b/g, 'all good')
+                    .replace(/\ball of the\b/g, 'all').replace(/\bmake sure\b/g, 'ensure')
+                    .replace(/[^a-z0-9]+/g, ' ').trim();
+                if (!hasUnpQ && canon(b) === canon(r) && /^[A-Z0-9"'`(]/.test(r) && /[.!?)"'`]$/.test(r)) return '';   // suppress pure synonym churn on clean sentences
                 return b.slice(0, 1200);
             } catch (_) { return ''; }
         }
+        window.__dcComputeBetter = computeBetter;   // test hook
         async function computeEnhance(rough) {
             const idx = matchIndex(rough), topics = matchTopics(rough), rules = pickRules(topics);
             const hits = idx.filter(e => e.hit);
@@ -7104,13 +7140,15 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             // 2026-09-14: the earlier "fuller" prompt + memory hooks made the enhancer INVENT workflows/components/constraints
             // around a one-line question. Now: same ask said clearly, no new nouns, glossary = titles only, and a guard below.
             // 2026-09-18 (L): 'just proper sentence structure and spelling' - the enhancer is a proofreader now, nothing more.
-            const sys = PROOF_SYS;
+            const sys = PROOF_SYS + (/qwen/i.test(MODEL) ? ' /no_think' : '');
             let text = rough, ollamaFailed = false;
             try {
-                const res = await fetch(OLLAMA, { method:'POST', headers:{'Content-Type':'application/json'},
-                    body: JSON.stringify({ model: MODEL, stream: false, messages: [{role:'system',content:sys},{role:'user',content:rough}] }) });
-                const data = await res.json();
-                text = (data.message?.content || rough).replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+                const res = await ollamaFetch({ model: MODEL, stream: false, messages: [{role:'system',content:sys},{role:'user',content:'Proofread the message between the markers. Output only the corrected message, nothing else.\n<<<\n' + rough + '\n>>>'}] });
+                if (!res || !res.ok) ollamaFailed = true;
+                else {
+                    const data = await res.json();
+                    text = String(data.message?.content || rough).replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^\s*<<<\s*/, '').replace(/\s*>>>\s*$/, '').trim() || rough;
+                }
             } catch (e) { ollamaFailed = true; }
             // DEDUPE GUARD (2026-09-18): the small model turned a one-liner into "1. x  2. x". Collapse repeated lines,
             // and a rough with a single ask never comes back as a list.
@@ -7508,11 +7546,13 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 .observe(statusEl, { childList: true, characterData: true, subtree: true });
             const on = () => !!($('#dc-chat-enhance') && $('#dc-chat-enhance').checked);
             const FIX = { i: 'I', im: "I'm", ive: "I've", dont: "don't", cant: "can't", wont: "won't", didnt: "didn't", isnt: "isn't", doesnt: "doesn't", wasnt: "wasn't", werent: "weren't",
-                shouldnt: "shouldn't", couldnt: "couldn't", wouldnt: "wouldn't", havent: "haven't", hasnt: "hasn't", arent: "aren't", thats: "that's", whats: "what's", theres: "there's",
-                heres: "here's", youre: "you're", theyre: "they're", lets: "let's", dosent: "doesn't", doesent: "doesn't", didint: "didn't",
+                shouldnt: "shouldn't", couldnt: "couldn't", wouldnt: "wouldn't", havent: "haven't", hasnt: "hasn't", arent: "aren't", thats: "that's", whats: "what's", whatst: "what's", wats: "what's", theres: "there's",
+                heres: "here's", hows: "how's", hes: "he's", shes: "she's", itll: "it'll", weve: "we've", youve: "you've", theyre: "they're", youre: "you're", lets: "let's", dosent: "doesn't", doesent: "doesn't", didint: "didn't",
                 teh: 'the', hte: 'the', adn: 'and', taht: 'that', thsi: 'this', tihs: 'this', jsut: 'just', waht: 'what', wehn: 'when', tehn: 'then', becuase: 'because', becasue: 'because',
                 recieve: 'receive', seperate: 'separate', definately: 'definitely', wierd: 'weird', thier: 'their', wich: 'which', whcih: 'which', shoudl: 'should', woudl: 'would',
-                coudl: 'could', tommorow: 'tomorrow', untill: 'until', occured: 'occurred', occure: 'occur', accross: 'across', alot: 'a lot',
+                coudl: 'could', tommorow: 'tomorrow', untill: 'until', occured: 'occurred', occure: 'occur', accross: 'across', alot: 'a lot', ect: 'etc', cloths: 'clothes',
+                savigs: 'savings', soemties: 'sometimes', soemtimes: 'sometimes', soemthing: 'something', worlking: 'working', workign: 'working', archibe: 'archive', hilight: 'highlight',
+                yesturday: 'yesterday', anyting: 'anything', anytging: 'anything', evrything: 'everything', eveything: 'everything', probelm: 'problem', broswer: 'browser',
                 konw: 'know', coptied: 'copied', theiers: 'theirs', aorund: 'around', tthink: 'think', inchecked: 'unchecked' };
             // his dictionary: own pairs win; a LEARNED pair (from rewrites he kept) counts once it has been seen twice;
             // a word he UNDID twice is never touched again. All under {uid}/console/autocorrect/{own,learned,never}.
@@ -7521,8 +7561,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 return (a.own || {})[w] || (l && l.n >= 2 ? l.to : null) || FIX[w] || null; };
             const acWrite = (path, val) => { if (!DC.base) return; try { return set(ref(database, `${DC.base}/autocorrect/${path}`), val); } catch (_) {} };
             const acKey = w => String(w || '').toLowerCase().replace(/’/g, "'").replace(/[^a-z']/g, '').slice(0, 40);   // ’ = his phone's apostrophe (2026-10-07)
-            const lev = (a, b) => { if (a === b) return 0; if (!a.length || !b.length) return a.length + b.length; let p = [...Array(b.length + 1).keys()];
-                for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[b.length]; };
+            const lev = (a, b) => { if (a === b) return 0; if (!a.length || !b.length) return a.length + b.length; let pp = null, p = [...Array(b.length + 1).keys()];
+                for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) { c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+                    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) c[j] = Math.min(c[j], pp[j - 2] + 1); } pp = p; p = c; } return p[b.length]; };
             // LEARN (L: "learn my common typos... learn my typing style"): after a rewrite he keeps, every word that changed
             // by a small edit (1-2 letters, not a rename) becomes a learned pair; the second time it becomes an instant fix.
             const NO_LEARN = new Set(('there their theyre your youre its then than too two were where wear affect effect loose lose now know ' +
@@ -7537,6 +7578,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const KNOWN_WORDS = new Set(('you his her him out our will well that this the these those let lets are its was were can not and but for with have has ' +
                 'had did does done don doing get got use used one two all any say said see saw may might must shall should would could just only also very more ' +
                 'most much many some such even ever never other others place placed places design designed designs lead leads video videos toward towards ' +
+                'working work works system systems cab hat bat cat dog map tap log row col box tab key pin set run put cut net hub app bot gpu cpu ram ssd hdd usb ' +
                 'replay reply replies character characters people person pers sensor sensors sensoring omarchy ups up us').split(' '));
             const KNOWN_TARGETS = () => { const a = AC(), t = new Set(Object.values(FIX).map(x => String(x).toLowerCase()));
                 for (const v of Object.values(a.own || {})) t.add(String(v).toLowerCase());
@@ -7546,7 +7588,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 const A = prev.split(/\s+/).filter(Boolean), B = out.split(/\s+/).filter(Boolean);
                 if (A.length !== B.length) return;
                 for (let i = 0; i < A.length; i++) {
-                    const a = acKey(A[i]), b = B[i].replace(/’/g, "'").replace(/^[^A-Za-z']+|[^A-Za-z']+$/g, '');   // ’ stored straight, like FIX
+                    const a = acKey(A[i]);
+                    let b = B[i].replace(/’/g, "'").replace(/^[^A-Za-z']+|[^A-Za-z']+$/g, '');   // ’ stored straight, like FIX
                     if (!a || !b || a.length < 3 || a === b.toLowerCase() || !/^[A-Za-z']+$/.test(b)) continue;
                     // SPACE-SLIP GUARDS (2026-10-07 audit): "th ebottom" -> "the bottom" learned "ebottom -> bottom". A pair whose
                     // neighbour changed in the same rewrite is a space that slipped (a phrase, not a word), and "e"+bottom / "s"+the is
@@ -7558,18 +7601,21 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     if (lev(a, b.toLowerCase()) > 2) continue;
                     // a homophone swap (there/their, your/you're, then/than) is context, not a typo - never a blanket rule; nor is a
                     // word the model changed here but left alone elsewhere in the same message
-                    if (NO_LEARN.has(a)) continue;   // the SOURCE being a real word is the danger ("its" -> "it's" for ever); a typo landing on one ("som" -> "some") is fine
+                    if (NO_LEARN.has(a) || DOMAIN_WORDS.has(a) || DOMAIN_WORDS.has(a.replace(/'/g, ''))) continue;
                     if (A.some((w, j) => j !== i && acKey(w) === a && acKey(B[j]) === a)) continue;
                     const bl = b.toLowerCase();
                     if (bl.endsWith(a)) continue;   // "nners" -> "banners": the tail of a word a splice cut in two, not a typo (learned as a rule on 2026-09-25)
-                    if (bl.startsWith(a) && /^(s|es|ed|d|ing)$/.test(bl.slice(a.length))) continue;   // "open" -> "opened", "account" -> "accounts": grammar, not spelling - never a blanket fix
+                    if (bl.startsWith(a) && /^(s|es|ed|d|ing|'s|')$/.test(bl.slice(a.length))) continue;   // grammar/possessive ("open"->"opened", "luis"->"Luis's", "systems"->"system's"), not spelling
+                    if (a.replace(/'s?$/, '') === bl.replace(/'s?$/, '') && (a.includes("'") !== bl.includes("'") || a.endsWith('s') !== bl.endsWith('s')) && !FIX[a]) continue;
                     // GARBAGE GUARDS (2026-09-28 cleanup, L: "check if any garbage rules made it into the system"): 34 learned pairs
                     // rewrote REAL words - let's->let (x6), don't->dont, you->u, his->he's, omarchy->monarchy, sensoring->censoring.
-                    const stem = x => x.replace(/'/g, '');
                     if (a.includes("'") && !bl.includes("'")) continue;                                   // never UN-contract: don't -> dont
                     if (a.startsWith(bl) && /^(s|es|ed|d|ing)$/.test(a.slice(bl.length))) continue;       // videos -> video, towards -> toward: grammar in reverse
                     if (a.length >= 4 && bl.length >= 4 && a.slice(0, -2) === bl.slice(0, -2) && a.length === bl.length) continue;   // designed -> designs, placed -> places: same stem, different ending
                     if (KNOWN_WORDS.has(a) || KNOWN_TARGETS().has(a)) continue;                           // the source is already a real word here (a known fix's target, or common)
+                    if (a.length <= 3 && !KNOWN_WORDS.has(bl) && !KNOWN_TARGETS().has(bl)) continue;      // 3-letter source only learns toward an established word ("cna"->"can")
+                    const sentStart = i === 0 || /[.!?]\s*$/.test(A[i - 1] || '');
+                    if (sentStart && bl !== 'i' && !bl.startsWith("i'") && !DOMAIN_WORDS.has(bl)) b = bl; // don't store sentence-initial capital ("Witht" -> "with", not "With")
                     const cur = ((AC().learned || {})[a]) || { n: 0 };
                     acWrite(`learned/${a}`, { to: b, n: (cur.n || 0) + 1, at: Date.now() });
                 }
@@ -7595,25 +7641,38 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                   for (const w of qn(text).match(/[A-Za-z][A-Za-z']*/g) || []) { const l = w.toLowerCase(); if (w === l) lows.add(l); else if (!caps.has(l)) caps.set(l, w); }
                   out = out.replace(/[A-Za-z][A-Za-z'’]*/g, w => { const l = qn(w).toLowerCase(); return (w === w.toLowerCase() && caps.has(l) && !lows.has(l)) ? caps.get(l).replace(/'/g, w.includes('’') ? '’' : "'") : w; }); }
                 if (norm(out) === norm(text)) return { why: 'no change (case only)' };
-                // LIGHT MODE (1.0.370, L 2026-11-26 "Lighten up the enhance rewrites they seem to be somewhat buggy sometimes"). The
-                // 11-26 enhanceLog: "The box pi" -> "The box is pi" (added a word), "aso" -> "ASAP" and "How me" -> "How's" (guessed),
-                // "`_trash`" -> "_trash_" (broke code), "Gemini-to-Unreal" -> "Gemini to Unreal" (ate hyphens), "And this" -> "and this".
-                // A rewrite is now a spelling pass only: same words in the same order, each one equal or a near-miss typo fix
-                // (edit distance <= 2), never lower-cased, and code / path / symbol characters untouched. Anything else = keep his text.
+                // LIGHT MODE (1.0.370, L 2026-11-26; refined 11-28): same words in the same order, each one equal or a near-miss typo fix
+                // (edit distance <= 2), domain/known words and symbols untouched. If the model changed a protected/unrelated word ("se"->"server",
+                // "ftmt"->"fmt") alongside a real fix, keep his word in place and still apply any valid typo/punctuation fix in the sentence.
                 if (/[`\\]|:\/\/|[A-Za-z]:[\\/]/.test(text)) return { why: 'light: code or path, kept yours' };
-                { const W = s => qn(s).match(/[A-Za-z0-9][A-Za-z0-9']*/g) || [];
-                  const tw = W(text), ow = W(out);
-                  if (tw.length !== ow.length) return { why: 'light: added or dropped a word, kept yours' };
-                  for (let i = 0; i < tw.length; i++) { const a = tw[i], b = ow[i], al = a.toLowerCase(), bl = b.toLowerCase();
-                      const ax = al.replace(/'/g, ''), bx = bl.replace(/'/g, ''), maxd = ax.length <= 4 ? 1 : 2;   // short words: one letter off at most ("aso" -> "ASAP" is a guess, not a fix)
-                      const swap = ax.length === bx.length && [...ax].sort().join('') === [...bx].sort().join('');   // "teh" -> "the"
-                      if (al !== bl && (a.length < 3 || (ax !== bx && lev(ax, bx) > maxd && !swap))) return { why: 'light: changed a word (' + a + ' -> ' + b + '), kept yours' };
-                      if (a[0] !== a[0].toLowerCase() && b[0] === b[0].toLowerCase()) return { why: 'light: lower-cased ' + a + ', kept yours' }; }
-                  const sym = s => (s.match(/[-_/#*()\[\]{}<>=+~|@&%$^]/g) || []).join('');
-                  if (sym(qn(out)) !== sym(qn(text))) return { why: 'light: changed symbols, kept yours' }; }
+                { const sym = s => (s.match(/[-_/#*():;\[\]{}<>=+~|@&%$^]/g) || []).join('');
+                  if (sym(qn(out)) !== sym(qn(text))) return { why: 'light: changed symbols, kept yours' };
+                  const tw = qn(text).match(/[A-Za-z0-9][A-Za-z0-9']*/g) || [];
+                  const om = [...out.matchAll(/[A-Za-z0-9][A-Za-z0-9'’]*/g)];
+                  if (tw.length !== om.length) return { why: 'light: added or dropped a word, kept yours' };
+                  const keptWords = []; let rebuilt = '', pos = 0;
+                  for (let i = 0; i < tw.length; i++) {
+                      const a = tw[i], rawB = om[i][0], b = qn(rawB), al = a.toLowerCase(), bl = b.toLowerCase();
+                      const ax = al.replace(/'/g, ''), bx = bl.replace(/'/g, ''), maxd = ax.length <= 4 ? 1 : 2;
+                      const swap = ax.length === bx.length && [...ax].sort().join('') === [...bx].sort().join('');
+                      const dom = DOMAIN_WORDS.has(al) || DOMAIN_WORDS.has(ax);
+                      const known = KNOWN_WORDS.has(al) && ax !== bx;
+                      const never = (((AC().never || {})[acKey(a)] || 0) >= 2);
+                      let pick = rawB;
+                      if (al !== bl && (dom || known || never || a.length < 3 || (ax !== bx && lev(ax, bx) > maxd && !swap))) {
+                          pick = /’/.test(text) ? a.replace(/'/g, '’') : a;
+                          keptWords.push(a + ' -> ' + b);
+                      } else if (a[0] !== a[0].toLowerCase() && pick[0] === pick[0].toLowerCase()) {
+                          pick = a[0] + pick.slice(1);
+                      }
+                      rebuilt += out.slice(pos, om[i].index) + pick;
+                      pos = om[i].index + rawB.length;
+                  }
+                  out = rebuilt + out.slice(pos);
+                  if (norm(qn(out)) === norm(qn(text))) return { why: keptWords.length ? 'light: changed a word (' + keptWords[0] + '), kept yours' : 'no change' }; }
                 return { out };
             }
-            if (hooks) window.__dcAcceptGuards = acceptGuards;   // test hook
+            if (hooks) { window.__dcAcceptGuards = acceptGuards; window.__dcLearnFrom = learnFrom; }   // test hooks
             let lastFix = null, lastRewrite = null, timer = null, ctl = null, lastSrc = '';
             const hideGhost = () => { ghost.hidden = true; ghost._sugg = null; ghost.dataset.kind = ''; };
             const chip = (kind, html, ms) => { ghost.dataset.kind = kind; ghost.hidden = false; ghost.innerHTML = html; clearTimeout(ghost._t); if (ms) ghost._t = setTimeout(() => { if (ghost.dataset.kind === kind) hideGhost(); }, ms); };
@@ -7742,18 +7801,42 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 // dictated phrase, i.e. mid-thought. Wait 2.5 s more; a new phrase in that window cancels it (input clears/reschedules).
                 clearTimeout(timer); timer = setTimeout(() => suggest(5), 2500);
             }
-            // the last local pass at send: single spaces, a first capital, a period on a sentence left hanging
+            // the last local pass at send: single spaces, a first capital, and end punctuation (. or ? on direct questions; trailing , fixed)
+            const DIRECT_Q_RE = /^(?:(?:is|are|was|were|do|does|did|can|could|should|would|will|won't|don't|doesn't|didn't|isn't|aren't|haven't|hasn't|can't|couldn't|shouldn't|wouldn't|have|has|had|am|may|might)\s+(?:i|you|we|they|he|she|it|this|that|these|those|there|any|anyone|anything|the|a|an|my|our|your|his|her|their|droplet|yuki|claude|gemini|se|pi)\b|(?:what|what's|where|where's|when|when's|why|why's|who|who's|which|how|how's)\s+(?:is|are|was|were|do|does|did|can|could|should|would|will|have|has|had|about|much|many|long|often|far|the\s+latest|the\s+best)\b)/i;
             window.__dcTidy = s => { s = String(s || '').replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,!?;:])/g, '$1').trim();
-                if (/^[a-z]/.test(s)) s = s[0].toUpperCase() + s.slice(1);
-                if (s.split(/\s+/).length >= 3 && /[A-Za-z0-9)]$/.test(s) && !/https?:\/\/\S+$/.test(s)) s += '.';
+                if (/^[a-z]/.test(s) && !/^[a-z]+:\/\//.test(s)) s = s[0].toUpperCase() + s.slice(1);
+                if (s.split(/\s+/).length >= 3 && !/https?:\/\/\S+$/.test(s) && !/`$/.test(s)) {
+                    if (/[A-Za-z0-9)],$/.test(s) && !/\n/.test(s)) s = s.slice(0, -1);
+                    if (/[A-Za-z0-9)]$/.test(s)) {
+                        const oneSent = !/[.!?]\s+\S|\n/.test(s);
+                        s += (oneSent && DIRECT_Q_RE.test(s.replace(/’/g, "'"))) ? '?' : '.';
+                    }
+                }
                 return s; };
             // --- 2. rewrite (in the text when he has paused at the end; waits for Tab when he is editing the middle) ---
             const suggest = minWords => { const p = suggestRun(minWords); if (inflight && !inflight.p) inflight.p = p; return p; };
             async function suggestRun(minWords) {
-                const full = ta.value; if (!on() || full.startsWith('/')) return;
+                const full = ta.value; if (!on() || !ollamaOk() || full.startsWith('/')) return;
                 if (stable > full.length) stable = 0;
-                const at = stable, tailEnd = full.length, text = full.slice(at);
-                if (text.split(/\s+/).filter(Boolean).length < (minWords || 5)) return;
+                let at = stable; const tailEnd = full.length;
+                const rawTail = full.slice(at);
+                if (forceApply) {
+                    if (!rawTail.trim()) return;
+                    const tailWords = rawTail.split(/\s+/).filter(Boolean).length;
+                    const fullWords = full.split(/\s+/).filter(Boolean).length;
+                    if (fullWords < 2) return;
+                    if (tailWords < 5 && at > 0) {   // rewind to start of current sentence so 1-4 final words get context ("...changes soemties,")
+                        const pre = full.slice(0, at); let sentAt = 0;
+                        for (let idx = pre.length - 2; idx >= 0; idx--) {
+                            if (pre[idx] === '\n' || ((pre[idx] === '.' || pre[idx] === '!' || pre[idx] === '?') && /\s/.test(pre[idx + 1] || ''))) {
+                                sentAt = idx + 1; while (sentAt < at && /\s/.test(full[sentAt])) sentAt++; break;
+                            }
+                        }
+                        if (at - sentAt <= 220) at = sentAt;
+                    }
+                }
+                const text = full.slice(at);
+                if (text.split(/\s+/).filter(Boolean).length < (forceApply ? 2 : (minWords || 5))) return;
                 // never proofread a segment that ends MID-WORD unless Send is waiting: the model "finishes" the word ("recordi" ->
                 // "recording"), it lands, and the letters he types next glue on ("recordingng", L 2026-09-25 13:43)
                 if (!forceApply && !/[\s.,!?;:]$/.test(text)) return;
@@ -7768,12 +7851,12 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 try {
                     // gemma2:9b, not the 14b chat model: 2.4 s warm / 4.7 s cold on his real sample and it fixed everything;
                     // qwen3:14b took 96 s cold. keep_alive holds it in memory between pauses (measured 2026-09-25).
-                    const res = await fetch(OLLAMA, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: mine.signal,
-                        body: JSON.stringify({ model: LIVE_MODEL, stream: false, keep_alive: '30m', options: { temperature: 0, num_ctx: 4096, num_predict: Math.min(512, Math.ceil(text.length / 2) + 24) }, messages: [{ role: 'system', content: PROOF_SYS + (/qwen/i.test(LIVE_MODEL) ? ' /no_think' : '') }, { role: 'user', content: 'Proofread the message between the markers. It may be a piece that starts mid-sentence and is not finished yet: do not capitalize its first word unless it already is, and do not add a question mark or any other end punctuation to unfinished text. Output only the corrected message, nothing else.\n<<<\n' + text + '\n>>>' }] }) });   // mid-sentence rules: 2026-10-07 audit
+                    const res = await ollamaFetch({ model: LIVE_MODEL, stream: false, keep_alive: '30m', options: { temperature: 0, num_ctx: 4096, num_predict: Math.min(512, Math.ceil(text.length / 2) + 24) }, messages: [{ role: 'system', content: PROOF_SYS + (/qwen/i.test(LIVE_MODEL) ? ' /no_think' : '') }, { role: 'user', content: 'Proofread the message between the markers. It may be a piece that starts mid-sentence and is not finished yet: do not capitalize its first word unless it already is, and do not add a question mark or any other end punctuation to unfinished text. Output only the corrected message, nothing else.\n<<<\n' + text + '\n>>>' }] }, mine.signal);   // mid-sentence rules: 2026-10-07 audit
                     // num_predict: a proofread is as long as its input - a runaway answer must not hold the model. MARKERS: with the bare text as the
                     // user turn, gemma2 read a short fragment ("Then I keep typin the secnd one…") as a cue and WROTE a new sloppy message instead
                     // ("i think its a good idea to start with the basics tho"), and on long ones expanded "gonna" and dropped a clause. Between markers
                     // it proofread all five test messages and kept the shorthand (tested against ollama directly, temperature 0, 2026-09-25).
+                    if (!res) return;
                     if (!res.ok) { enhLog('model HTTP ' + res.status); return; }
                     const j = await res.json(); let out = String((j.message && j.message.content) || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
                     if (j.error) { enhLog('model error', j.error); return; }
@@ -7856,8 +7939,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             // warm the rewrite model on the first keystroke of a message (once per 10 min): a cold gemma2 is 5 s, warm 2 s,
             // and the Send hold is 3.5 s - L's next message went out half-fixed because the model had gone cold
             let warmedAt = 0;
-            const warm = () => { const now = Date.now(); if (now - warmedAt < 600000) return; warmedAt = now;
-                fetch(OLLAMA, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: LIVE_MODEL, stream: false, keep_alive: '30m', options: { num_ctx: 4096, num_predict: 1 }, messages: [{ role: 'user', content: 'ok' }] }) }).catch(() => {}); };
+            const warm = () => { if (!ollamaOk()) return; const now = Date.now(); if (now - warmedAt < 600000) return; warmedAt = now;
+                ollamaFetch({ model: LIVE_MODEL, stream: false, keep_alive: '30m', options: { num_ctx: 4096, num_predict: 1 }, messages: [{ role: 'user', content: 'ok' }] }).catch(() => {}); };
             ta.addEventListener('focus', () => { if (on()) warm(); });
             ta.addEventListener('input', e => {
                 clearTimeout(timer);
@@ -7908,11 +7991,11 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 window.__dcLiveReset = liveReset; }
             // Send calls this: give the unrewritten tail its pass now (3+ words), but never wait longer than `ms`. A request already in
             // the air for exactly this tail (the ". " trigger fired a second ago) is waited for, not aborted and asked again.
-            const liveFlush = ms => { if (!on()) return Promise.resolve(); clearTimeout(timer); flushing = true; forceApply = true;
+            const liveFlush = ms => { if (!on() || !ollamaOk()) return Promise.resolve(); clearTimeout(timer); flushing = true; forceApply = true;
                 const tail = norm(ta.value.slice(stable));
                 // a request out for exactly this tail: wait for it. One out for an older piece: let it land (the server is on it
                 // anyway; it advances `stable`), then ask for what is left. Nothing out: ask now.
-                const p0 = (inflight && inflight.p) ? (inflight.src === tail ? inflight.p : inflight.p.then(() => { lastSrc = ''; return suggest(3); })) : (lastSrc = '', suggest(3));
+                const p0 = (inflight && inflight.p) ? (inflight.src === tail ? inflight.p : inflight.p.then(() => { lastSrc = ''; return suggest(2); })) : (lastSrc = '', suggest(2));
                 let done = false; const p = p0.then(() => { done = true; });
                 return Promise.race([p, new Promise(r => setTimeout(() => { if (!done) enhLog('send: gave up waiting for the rewrite', ms + ' ms'); r(); }, ms || 3000))])
                     .finally(() => { flushing = false; forceApply = false; if (!done && ctl) ctl.abort();
