@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.398"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.399"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -5929,22 +5929,28 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         }
         window.__dcCmpSync = cmpSync;
         // ---- voice: one <audio> + analyser for the mouth, unlocked inside a tap (iOS); Kokoro in the avatar's voice, device voice as fallback ----
-        function cmpEnsureAudio() {
-            if (!cmpActive()) return;
+        function cmpEnsureAudio(fromGesture) {
             if (!CMP.audio) { CMP.audio = new Audio(); CMP.audio.preload = 'auto'; CMP.audio.setAttribute('playsinline', ''); }
+            if (!CMP.plainAudio) { CMP.plainAudio = new Audio(); CMP.plainAudio.preload = 'auto'; CMP.plainAudio.setAttribute('playsinline', ''); }
             try {
-                if (!CMP.actx) { const AC = window.AudioContext || window.webkitAudioContext;
+                if (!CMP.actx && (fromGesture || cmpActive())) { const AC = window.AudioContext || window.webkitAudioContext;
                     if (AC) { CMP.actx = new AC(); CMP.analyser = CMP.actx.createAnalyser(); CMP.analyser.fftSize = 1024; CMP.analyser.smoothingTimeConstant = 0.5;
                         CMP.analyser.connect(CMP.actx.destination); CMP.actx.createMediaElementSource(CMP.audio).connect(CMP.analyser);
                         if (CMP.av) CMP.av.useAnalyser(CMP.actx, CMP.analyser, CMP.audio); } }
                 if (CMP.actx && CMP.actx.state === 'suspended') CMP.actx.resume().catch(() => {});
             } catch (e) { console.warn('[companion] no WebAudio - voice without lip-sync:', e && e.message); }
-            if (!CMP.unlocked) { CMP.unlocked = true; CMP.audio.src = SILENT_MP3; CMP.audio.play().catch(() => { CMP.unlocked = false; }); }
+            if (fromGesture && !CMP.unlocked) {
+                CMP.unlocked = true;
+                for (const a of [CMP.audio, CMP.plainAudio]) {
+                    if (!a.paused && a.currentTime > 0 && !a.ended) continue;
+                    a.src = SILENT_MP3; a.play().catch(() => { CMP.unlocked = false; });
+                }
+            }
         }
-        ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, cmpEnsureAudio, { passive: true }));
+        ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => cmpEnsureAudio(true), { passive: true }));
         function cmpStopSpeaking() {
             CMP.gen++;
-            if (CMP.audio) { try { CMP.audio.pause(); } catch (_) {} }
+            for (const a of [CMP.audio, CMP.plainAudio]) { if (a) { try { a.pause(); } catch (_) {} } }
             const cb = CMP.stopCb; CMP.stopCb = null; if (cb) cb();
             if (CMP.av) { try { CMP.av.endWords(); } catch (_) {} }
         }
@@ -5968,13 +5974,28 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (/hmm|think|wonder|perhaps|maybe|let me|consider|interesting|curious|actually|suppose|might/.test(t)) return ['thinking', 0.8];
             return ['happy', 0.6];
         }
-        function cmpPlay(url, gen) {
+        async function cmpPlay(url, gen, text) {
+            if (CMP.actx && CMP.actx.state === 'suspended') {
+                await Promise.race([CMP.actx.resume().catch(() => {}), new Promise(r => setTimeout(r, 300))]);
+            }
+            if (gen !== CMP.gen) return true;
+            // If AudioContext stayed suspended (iOS/Chrome background block), createMediaElementSource plays silently;
+            // fall back to plainAudio (direct speaker output like Droplet's kokoroSay) + word-timed lip-sync.
+            const usePlain = !!(CMP.actx && CMP.actx.state !== 'running' && CMP.plainAudio);
+            const a = usePlain ? CMP.plainAudio : CMP.audio;
             return new Promise(res => {
-                const a = CMP.audio; let settled = false;
-                const done = ok => { if (settled) return; settled = true; a.onended = a.onerror = null; CMP.stopCb = null; res(ok); };
+                let settled = false, wTimer = null;
+                const stopWords = () => { clearTimeout(wTimer); if (usePlain && CMP.av) { try { CMP.av.endWords(); } catch (_) {} } };
+                const done = ok => { if (settled) return; settled = true; stopWords(); a.onended = a.onerror = null; CMP.stopCb = null; res(ok); };
                 a.onended = () => done(true); a.onerror = () => done(false); CMP.stopCb = () => done(true);
-                a.src = url; if (CMP.actx && CMP.actx.state === 'suspended') CMP.actx.resume().catch(() => {});
-                a.play().catch(() => { cmpNote('tap the page once so the voice can play', true); done(false); });
+                a.src = url;
+                if (usePlain && text && CMP.av) {
+                    const words = String(text).split(/\s+/).filter(Boolean); let wi = 0;
+                    const feed = () => { if (settled || gen !== CMP.gen || wi >= words.length) return;
+                        const w = words[wi++], dur = 0.09 + w.length * 0.062; CMP.av.pushWord(w, dur); wTimer = setTimeout(feed, dur * 1000); };
+                    feed();
+                }
+                a.play().catch(err => { console.warn('[companion] audio play blocked:', err && err.message); cmpNote('tap the page once so the voice can play', true); done(false); });
             });
         }
         async function cmpKokoro(text, gen, voice) {   // true = handled; false = use the device voice
@@ -5986,10 +6007,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 const b = await r.blob(); if (!b.size) throw new Error('empty clip'); return URL.createObjectURL(b); };
             const parts = cmpChunks(text); let next = clip(parts[0]);
             for (let i = 0; i < parts.length; i++) {
-                let url; try { url = await next; } catch (e) { if (i === 0) return false; if (gen === CMP.gen) await cmpDevice(parts.slice(i).join(' '), gen); return true; }
+                let url; try { url = await next; } catch (e) { console.warn('[companion] kokoro err:', e && e.message); if (i === 0) return false; if (gen === CMP.gen) await cmpDevice(parts.slice(i).join(' '), gen); return true; }
                 if (gen !== CMP.gen) { URL.revokeObjectURL(url); return true; }
                 if (i + 1 < parts.length) { next = clip(parts[i + 1]); next.catch(() => {}); }
-                const ok = await cmpPlay(url, gen); URL.revokeObjectURL(url);
+                const ok = await cmpPlay(url, gen, parts[i]); URL.revokeObjectURL(url);
                 if (gen !== CMP.gen) return true; if (!ok && i === 0) return false;
             }
             return true;
