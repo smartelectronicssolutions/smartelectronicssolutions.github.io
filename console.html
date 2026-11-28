@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.395"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.396"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -1393,19 +1393,51 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         // 1.0.280: a kdaemon reads/writes encrypted tabs once it publishes meta.canEncrypt (kdaemon 0.2.61+); an older kdaemon
         // cannot, so the switch stays hidden and off there. A guest view never writes.
         const kdEnc = () => !DC.kdaemon || !!(DC.lastMeta || {}).canEncrypt;
-        const tabEncOn = n => !!n && kdEnc() && !DC.remote && !DC.guest && !!(DC.tabEnc || {})[String(n).replace(/[.#$\[\]\/]/g, '_')];
-        const encModeNow = () => encPass() ? 'pass' : 'uid';
+        // ENC-ALL (2026-11-28, L: "Build encrypt-all now", plan enc-all/FINAL.md): ONE account switch, {uid}/console/settings/chatEnc = 'uid',
+        // honoured only when the daemon publishes abilities.chatEncAll. On = every tab (the untagged All tab too) is sealed in uid mode, no
+        // padlock. Unset = exactly the per-tab behaviour below. MEMBER GATE FIX: the old gate needed !DC.guest, and applyGuest marks every
+        // non-owner login as guest, so a member could never encrypt even their own tabs. encOwn() = writing into the signed-in account's OWN
+        // console (key = their own uid); a view of someone else's shared tab (DC.remote) stays plain. The guest limits elsewhere (targets,
+        // timed send, drafts) are unchanged.
+        const encOwn = () => !DC.remote && !!DC.uid && String(DC.base || '').split('/')[0] === DC.uid;
+        const chatEncOn = () => DC.chatEnc === 'uid' && kdAb('chatEncAll') && encOwn();
+        const tabEncSwitch = n => !!n && kdEnc() && encOwn() && !!(DC.tabEnc || {})[String(n).replace(/[.#$\[\]\/]/g, '_')];   // the per-tab switch only
+        const tabEncOn = n => chatEncOn() || tabEncSwitch(n);
+        // the account switch pins uid; a tab whose own switch is on keeps the passphrase when this device has one (as before)
+        const encModeNow = n => (encPass() && (!chatEncOn() || tabEncSwitch(n))) ? 'pass' : 'uid';
         // the text fields to write into tab `topic`: plain (markers cleared) or the blob + markers when that tab is encrypted
         async function encFields(topic, text, mode) {
             if (!tabEncOn(topic) || !text) return { text, enc: null, encKey: null };
-            mode = mode || encModeNow();
+            mode = mode || encModeNow(topic);
             return { text: await encryptChat(String(text), encSecret(mode)), enc: ENC.MARK, encKey: mode }; }
         // a job's reply as a turn's text fields: a sealed reply keeps its blob + markers, a plain one (notices, errors) stays plain
         const encReplyFields = (j, text) => (j && j.enc === ENC.MARK && encIsBlob(text)) ? { text, enc: ENC.MARK, encKey: j.encKey || 'uid' } : { text, enc: null, encKey: null };
         let encRedrawT = 0;
         const encRedraw = () => { clearTimeout(encRedrawT); encRedrawT = setTimeout(() => { try { renderChat(DC.chatTurns || {}); } catch (_) {} }, 60); };
         // what a turn SHOWS: plaintext once opened (cached per blob, memory only), else a lock line; opening is async and redraws
+        // enc-all: one sealed string -> its plain text, or null while it opens / when it cannot (async; redraws once opened)
+        function encPeek(blob, mode) {
+            if (!encIsBlob(blob)) return blob;
+            if (ENC.plain.has(blob)) return ENC.plain.get(blob);
+            mode = mode || 'uid'; const sec = encSecret(mode);
+            if (!sec || !(window.crypto && crypto.subtle)) return null;
+            const bid = blob + '|' + mode + '|' + ENC.gen; if (ENC.bad.has(bid)) return null;
+            if (!ENC.busy.has(bid)) { ENC.busy.add(bid); decryptChat(blob, sec).then(p => { ENC.plain.set(blob, p); }, () => { ENC.bad.add(bid); }).finally(() => { ENC.busy.delete(bid); encRedraw(); }); }
+            return null;
+        }
+        // enc-all: open every sealed text in a list of turns BEFORE a reader needs them all at once (search, Insights). maxSalts caps the
+        // PBKDF2 work (one 210k derivation per distinct salt, Carbon's phone-CPU note); turns past the cap stay closed. Never writes.
+        async function encOpenMany(turns, maxSalts) {
+            if (!(window.crypto && crypto.subtle)) return;
+            const salts = new Set(), jobs = [];
+            for (const t of turns || []) { if (!t || t.enc !== ENC.MARK || !encIsBlob(t.text) || ENC.plain.has(t.text)) continue;
+                const mode = t.encKey || 'uid', sec = encSecret(mode); if (!sec) continue;
+                const salt = t.text.split('.')[1]; if (!salts.has(salt)) { if (maxSalts && salts.size >= maxSalts) continue; salts.add(salt); }
+                const blob = t.text; jobs.push(decryptChat(blob, sec).then(p => { ENC.plain.set(blob, p); }, () => { ENC.bad.add(blob + '|' + mode + '|' + ENC.gen); })); }
+            if (jobs.length) await Promise.all(jobs);
+        }
         function encShow(t) {
+            if (t && t.enc === ENC.MARK && encIsBlob(t.answered)) { const a = encPeek(t.answered, t.encKey || 'uid'); t = { ...t, answered: a === null ? '\u{1F512} answered' : a }; }   // enc-all: a sealed card answer
             if (!t || t.enc !== ENC.MARK || !encIsBlob(t.text)) return t;
             const blob = t.text;
             if (ENC.plain.has(blob)) return { ...t, text: ENC.plain.get(blob) };
@@ -1605,6 +1637,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 }
                 renderTopics();
             }, dcWarn('settings/tabEnc'));   // 🔒 encrypted tabs (trial 11-19)
+            onValue(ref(database, `${DC.base}/settings/chatEnc`), s => { DC.chatEnc = s.val() || null; renderTopics(); }, dcWarn('settings/chatEnc'));   // enc-all 2026-11-28: the account switch (no UI; L sets it)
             onValue(ref(database, `${DC.base}/chat/topics`), s => { DC.topicList = s.val() || {}; renderTopics(); });
             onValue(ref(database, `${DC.base}/chat/favorites`), s => { DC.favs = s.val() || {}; renderChat(DC.chatTurns || {}); });
             onValue(ref(database, `${DC.base}/chat/pins`), s => { DC.pins = s.val() || {}; if (DC.ownTurns && DC.withPins) DC.ownTurns = DC.withPins({ ...DC.ownTurns }); renderChat(DC.chatTurns || {}); }, dcWarn('chat/pins'));   // 1.0.349 📌 pins: shared by every device
@@ -2333,7 +2366,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             else if (lost) note.textContent = 'This tab is set to ' + lost + ', which is not on this daemon yet - its messages go to the main session.\n' + note.textContent;
             // 🔒 ENCRYPT THIS TAB (trial 11-19): new messages in this tab are stored encrypted; the note says which key, honestly
             const encBox = box.querySelector('#dc-te-enc'), encNote = box.querySelector('#dc-te-encnote');
-            const encSay = () => { if (!encNote) return; if (!encBox.checked) { encNote.textContent = ''; return; }   // L 2026-11-21 "i dont need this text": switch off = no note
+            const encSay = () => { if (!encNote) return; if (!encBox.checked) { encNote.textContent = chatEncOn() ? 'This account stores every tab encrypted already (default key = your account id).' : ''; return; }   // L 2026-11-21 "i dont need this text": switch off = no note (enc-all: one line when the account switch is on)
                 encNote.textContent = (encBox.checked ?'New messages here (yours and the replies) are stored encrypted. Old ones stay as they are; turning it off stops encrypting new ones.\n' : 'Off: messages here are stored as plain text.\n')
                 + (encPass() ? ('Key: Passphrase (set on this device) - the real lock. ' + (DC.kdaemon ? ((DC.lastMeta || {}).chatKeySet ? 'The PC your assistant runs on has a passphrase too - it must be the same one.' : 'The PC your assistant runs on has none yet: run python kdaemon.py --set-chat-key there with the same one.') : 'se needs the same one (set_chat_key.py).')) : 'Key: Default key (your account id) - scrambles the text in Firebase, but the id is not secret. Set a passphrase for a real lock.'); };
             if (encBox) { encBox.checked = !!(DC.tabEnc || {})[topicKey(oldName)]; encBox.onchange = encSay; encSay();
@@ -2572,7 +2605,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 // same teal dashed outline the other person's chip has, so both sides see the same tab the same way.
                 const _sh = (window.__dcMyShares || []).find(x => x.topic === nm);
                 if (_sh) { c.classList.add('sharing'); c.insertAdjacentText('afterbegin', '📺 '); c.title = `shared with ${_sh.name} - they see it live (view only)`; }
-                if (tabEncOn(nm)) { c.insertAdjacentText('afterbegin', '🔒 '); c.title = 'encrypted tab' + (c.title ? ' · ' + c.title : ''); }   // trial 11-19
+                if (tabEncSwitch(nm)) { c.insertAdjacentText('afterbegin', '🔒 '); c.title = 'encrypted tab' + (c.title ? ' · ' + c.title : ''); }   // trial 11-19; enc-all: the account switch shows no padlock (L: "no need for the padlock symbol")
                 if (DC.topic === nm) { const p = document.createElement('span'); p.className = 'x'; p.textContent = '✎'; p.title = 'edit this tab: name and model';
                     p.onclick = e => { e.stopPropagation(); editTab(nm); }; c.appendChild(p); }
                 // MUTE PER CHAT (2026-10-23, Telegram review #2, on/off only): a muted tab still gets its messages + unread mark, no push
@@ -3218,6 +3251,14 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const b = e.target.closest && e.target.closest('.dc-fold'); if (!b) return; e.stopPropagation();
             const el = b.closest('[data-k]'); const k = el && el.dataset.k; if (!k) return;
             dcToggleFold(k); renderChat(DC.chatTurns || {}); });
+        // enc-all: the card's `answered` stamp is sealed (same key) when the card turn itself is sealed; a plain card stays plain (its
+        // options are plain already) - exactly as before. A sealed card that cannot be sealed here gets a lock line, never the words.
+        function encAnswer(k, say) {
+            const ct = (DC.chatTurns || {})[k] || {}, r = ref(database, `${DC.base}/chat/turns/${k}`);
+            if (!(ct.enc === ENC.MARK && encIsBlob(ct.text))) { update(r, { answered: say }).catch(() => {}); return; }
+            const sec = encSecret(ct.encKey || 'uid');
+            Promise.resolve().then(() => encryptChat(String(say), sec)).catch(() => '\u{1F512} answered').then(b => update(r, { answered: b })).catch(() => {});
+        }
         function dcFolds() { if (!window.__dcFolds) { try { window.__dcFolds = JSON.parse(localStorage.getItem('dc_folds') || '{}') || {}; } catch (_) { window.__dcFolds = {}; } } return window.__dcFolds; }
         function dcFolded(k) { return !!dcFolds()[k]; }
         // 1.0.349 PINS (L 2026-11-25): 📌 on a bubble = {topic, text (first line, plain), at} at <base>/chat/pins/<k>; the strip above the log
@@ -3228,7 +3269,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const ks = (R || DC.remote || cur === FAV_TAB) ? [] : Object.keys(P).filter(k => P[k] && (!cur || (P[k].topic || '') === cur)).sort((a, b) => (P[b].at || 0) - (P[a].at || 0));
             if (!ks.length) { box.hidden = true; box.innerHTML = ''; return; }
             const open = !!DC.pinsOpen, show = open ? ks : ks.slice(0, 3);
-            box.innerHTML = show.map(k => { const p = P[k]; return `<div class="pr" data-pk="${esc(k)}"><button type="button" class="pj" title="jump to this message">\u{1F4CC} ${!cur && p.topic ? '<b># ' + esc(p.topic) + '</b>' : ''}${esc(String(p.text || '').replace(/\s+/g, ' ').slice(0, 160) || 'message')}</button><button type="button" class="px" title="unpin">\u2715</button></div>`; }).join('')
+            box.innerHTML = show.map(k => { let p = P[k]; if (p && p.enc === ENC.MARK && encIsBlob(p.text)) { const o = encPeek(p.text, p.encKey || 'uid'); p = { ...p, text: o === null ? '\u{1F512} message' : o }; } return `<div class="pr" data-pk="${esc(k)}"><button type="button" class="pj" title="jump to this message">\u{1F4CC} ${!cur && p.topic ? '<b># ' + esc(p.topic) + '</b>' : ''}${esc(String(p.text || '').replace(/\s+/g, ' ').slice(0, 160) || 'message')}</button><button type="button" class="px" title="unpin">\u2715</button></div>`; }).join('')
                 + (ks.length > 3 ? `<button type="button" class="pm">${open ? 'show less' : '+' + (ks.length - 3) + ' more'}</button>` : '');
             box.hidden = false;
         }
@@ -3247,8 +3288,12 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const on = !!(DC.pins || {})[k];
             const src = encShow((DC.topic === FAV_TAB ? (DC.favs || {}) : (DC.chatTurns || {}))[k] || (DC.chatTurns || {})[k]) || {};
             const txt = src.enc || src.encLocked ? '\u{1F512} message' : String(src.text || '').replace(/\s+/g, ' ').slice(0, 160);
+            // enc-all: a sealed turn that is open here pins its snippet SEALED (same key) instead of a bare lock label; else as before
+            let pinF = { text: txt };
+            if (!on && src.enc === ENC.MARK && !src.encLocked) { const sec = encSecret(src.encKey || 'uid');
+                try { if (sec) pinF = { text: await encryptChat(String(src.text || '').replace(/\s+/g, ' ').slice(0, 160), sec), enc: ENC.MARK, encKey: src.encKey || 'uid' }; } catch (_) {} }
             await snapUndo(on ? 'unpinned' : 'pinned', [`${DC.base}/chat/pins/${k}`]);
-            try { await set(ref(database, `${DC.base}/chat/pins/${k}`), on ? null : { text: txt, at: Date.now(), ...(src.topic ? { topic: src.topic } : {}) }); }
+            try { await set(ref(database, `${DC.base}/chat/pins/${k}`), on ? null : { ...pinF, at: Date.now(), ...(src.topic ? { topic: src.topic } : {}) }); }
             catch (err) { $('#dc-chat-status').textContent = '\u26A0 could not pin: ' + (err.message || err); }
         }, true);   // capture, like the star: stays out of the triple-tap counter
         function dcToggleFold(k) { const f = dcFolds(); if (f[k]) delete f[k]; else f[k] = 1; try { localStorage.setItem('dc_folds', JSON.stringify(f)); } catch (_) {} }
@@ -3305,7 +3350,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 { const ct = k && (DC.chatTurns || {})[k]; if (ct) DC.sendTopicOnce = ct.topic || ''; }   // the answer goes to the card's tab
                 DC._draftMute = true; ta.value = say;
                 Promise.resolve(sendChat()).finally(() => { DC._draftMute = false; if (keepDraftM && !ta.value && !DC.editKey) draftApplyToBox(keepDraftM); });
-                if (k) update(ref(database, `${DC.base}/chat/turns/${k}`), { answered: picked.map(x => x.dataset.say).join(' + ') }).catch(() => {});
+                if (k) encAnswer(k, picked.map(x => x.dataset.say).join(' + '));
                 if (tsel && was) tsel.value = was;
                 mwrap.querySelectorAll('.dc-choice').forEach(x => { x.disabled = true; }); delete DC.multiSel[k];
                 return;
@@ -3330,7 +3375,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             Promise.resolve(sendChat()).finally(() => { DC._draftMute = false; if (keepDraftS && !ta.value && !DC.editKey) draftApplyToBox(keepDraftS); });         // reads the target synchronously before its first await
             if (b.dataset.say) {                        // a Droplet confirm card: remember the answer on the turn so the card closes everywhere
                 const wrap = b.closest('.dc-choices'), k = wrap && wrap.dataset ? wrap.dataset.k : '';
-                if (k) update(ref(database, `${DC.base}/chat/turns/${k}`), { answered: b.dataset.say }).catch(() => {});
+                if (k) encAnswer(k, b.dataset.say);
             }
             if (sel && was) sel.value = was;
             b.closest('.dc-choices').querySelectorAll('.dc-choice').forEach(x => { x.disabled = true; });
@@ -4270,7 +4315,11 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (DC.doneD === null) { DC.doneD = now; return; }           // first paint: just remember, no buzz for history
             let landed = false; const fresh = []; for (const k of now) if (!DC.doneD.has(k)) { landed = true; fresh.push(k); }
             DC.doneD = now;
-            if (fresh.length) autoPlayQueue(fresh.sort().map(k => ({ k, text: obj[k].text })));
+            if (fresh.length) {
+                const its = fresh.sort().map(k => ({ k, t: obj[k] }));
+                if (!its.some(x => x.t.enc === ENC.MARK && encIsBlob(x.t.text))) autoPlayQueue(its.map(x => ({ k: x.k, text: x.t.text })));
+                else encOpenMany(its.map(x => x.t)).then(() => autoPlayQueue(its.map(x => ({ k: x.k, text: (encShow(x.t) || {}).encLocked ? '' : (encShow(x.t) || {}).text })).filter(x => x.text))).catch(() => {});   // enc-all: never read a blob aloud
+            }
             // still thinking = any pending bubble under 30 min old, in any tab (the same test the send button's light uses)
             if (landed) replyBuzz(!Object.values(obj || {}).some(t => t && t.pending && Date.now() - (t.ts || 0) < 30 * 60 * 1000));
         }
@@ -4307,8 +4356,11 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             DC.lastLKey = keys.slice().reverse().find(k => obj[k] && obj[k].s === 'L') || '';
             {   // suggested reply: only for a finished Droplet reply at the tail of a real tab (not the ★ view)
                 const tk = keys[keys.length - 1], tt = tk && obj[tk];
-                DC.replyTailK = (!favView && tt && tt.s === 'D' && !tt.pending && tt.text && !tt.enc) ? tk : '';   // !enc: an encrypted reply is never sent to the reply-suggest model
-                if (DC.replyTailK && !R) draftReply(tk, tt, DC.lastLKey && obj[DC.lastLKey] ? obj[DC.lastLKey].text : '');
+                // enc-all: a reply sealed only by the account switch (uid) is opened in memory for the LOCAL suggest model (nothing is stored);
+                // a passphrase reply or a tab whose own switch is on is still never sent to it (the person chose a lock there)
+                const ttv = tt && tt.enc ? encShow(tt) : tt, encPriv = !!(tt && tt.enc && (tt.encKey === 'pass' || tabEncSwitch(tt.topic || '')));
+                DC.replyTailK = (!favView && tt && tt.s === 'D' && !tt.pending && ttv && ttv.text && !ttv.encLocked && !encPriv) ? tk : '';   // !enc: an encrypted reply is never sent to the reply-suggest model
+                if (DC.replyTailK && !R) { const pl = DC.lastLKey && obj[DC.lastLKey] ? encShow(obj[DC.lastLKey]) : null; draftReply(tk, ttv, pl && !pl.encLocked ? pl.text : ''); }
             }
             for (const k of keys) if (obj[k] && obj[k].s === 'L') obj[k].__last = (k === DC.lastLKey);
             // the TAIL turn (nothing after it in this view): only it may show menu buttons - an answered menu is
@@ -4777,6 +4829,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const gSnip = (t, q) => { t = String(t || '').replace(/\s+/g, ' '); const i = q ? t.toLowerCase().indexOf(q) : -1, a = Math.max(0, i - 40); return (a ? '…' : '') + t.slice(a, a + 150); };
             async function gSearch() {
                 const q = findQ.trim().toLowerCase(), rows = [];
+                try { await encOpenMany(Object.values(DC.chatTurns || {}), 24); } catch (_) {}   // enc-all: cold blobs are opened before the match
                 for (const [k, t0] of Object.entries(DC.chatTurns || {})) { const t = encShow(t0) || {}; rows.push({ where: 'dc', topic: t.topic || '', k, ts: t.ts || 0, text: String(t.text || ''), who: t.s === 'L' ? 'You' : (t.who || 'Droplet'), m: null }); }   // encShow: encrypted turns search by their opened text (trial 11-19)
                 if (!gPeer && window.__dcPeerSearch) { fn.textContent = 'searching…'; try { gPeer = await window.__dcPeerSearch(); } catch (_) { gPeer = []; } }
                 for (const r of gPeer || []) rows.push(r);
@@ -4960,7 +5013,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             _insightsDone = true;                      // one read per page load
             try {
                 const snap = await get(ref(database, `${DC.base}/chat/turns`));
-                const all = Object.values(snap.val() || {}).filter(t => t && t.text);
+                let all = Object.values(snap.val() || {}).filter(t => t && t.text);
+                if (all.some(t => t.enc === ENC.MARK && encIsBlob(t.text))) {   // enc-all: count opened words only (max 12 key derivations); unopened lines drop out
+                    try { await encOpenMany(all, 12); } catch (_) {}
+                    all = all.map(t => encShow(t)).filter(t => t && !t.encLocked && t.text && !encIsBlob(t.text)); }
                 if (!all.length) { box.innerHTML = '<span class="meta">No turns yet.</span>'; return; }
 
                 const mine = all.filter(t => t.s !== 'D'), theirs = all.filter(t => t.s === 'D');
@@ -5509,7 +5565,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const que = jobs.filter(x => !x.j.startedAt);
             const wait = Object.entries(DC.waiting || {}).sort((a, b) => (a[1].since || 0) - (b[1].since || 0));
             if (!run.length && !que.length && !wait.length) { el.hidden = true; el.classList.remove('open'); return; }
-            const head = x => (x.t.topic ? x.t.topic + ': ' : '') + String(x.j.rough || x.j.enhanced || '').replace(/\s+/g, ' ').slice(0, 44);
+            const head = x => { let w = x.j.rough || x.j.enhanced || ''; if (encIsBlob(w)) { const o = encPeek(w, x.j.encKey || 'uid'); w = o === null ? '\u{1F512} message' : o; }   // enc-all: never a blob on the strip
+                return (x.t.topic ? x.t.topic + ': ' : '') + String(w).replace(/\s+/g, ' ').slice(0, 44); };
             const line = [
                 run.length ? '⚙ working ' + run.length : '',   // just the count: the message + timer are already in its thinking bubble (L 2026-10-21 "redundant"); tap the strip for the list
                 que.length ? '⏳ queued ' + que.length : '',
@@ -6461,14 +6518,18 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (target !== 'droplet' || raw.startsWith('/')) return 'Timed send is for a plain message to ' + (DC.instName || 'Droplet') + '.';
             if (KIT && KIT.hasAtt && KIT.hasAtt()) return 'Attachments cannot be timed yet. Remove them or send now.';
             const tpc = (DC.topic && DC.topic !== FAV_TAB) ? { topic: DC.topic } : {};
-            if (tabEncOn(tpc.topic)) return 'Timed send is not available in an encrypted tab yet (trial) - send it now instead.';
+            // enc-all: a daemon with abilities.chatEncAll opens a sealed timed step and seals the job it queues; an older one cannot
+            const tEnc = tabEncOn(tpc.topic);
+            if (tEnc && !kdAb('chatEncAll')) return 'Timed send is not available in an encrypted tab yet (trial) - send it now instead.';
             const tm = ((tpc.topic || DC.defaultModel) && jobTabModel(tpc.topic)) || '';
             const wantPing = !!($('#dc-chat-ping') && $('#dc-chat-ping').checked);
+            let tF = null;   // sealed words + markers for the step and the turn (checked before anything is written: no crypto = nothing saved)
+            if (tEnc) { try { tF = await encFields(tpc.topic, raw, encModeNow(tpc.topic)); } catch (e) { return '⚠ ' + (e.message || e) + ' - nothing was saved'; } }
             try {
                 const lref = push(ref(database, `${DC.base}/chat/turns`)), rref = push(ref(database, `${DC.base}/routines`));
-                await set(rref, { name: '⏰ ' + raw.slice(0, 40), enabled: true, schedule: { type: 'once', at }, pings: { onError: true }, createdAt: Date.now(), by: 'timed-send',
-                    steps: [{ type: 'chat', value: raw, turn: lref.key, ping: wantPing, ...tpc, ...(tm ? { tabModel: tm } : {}) }] });
-                await set(lref, { s: 'L', text: raw, ts: Date.now(), target, sched: at, rid: rref.key, ...tpc });
+                await set(rref, { name: tF ? '⏰ timed message' : '⏰ ' + raw.slice(0, 40), enabled: true, schedule: { type: 'once', at }, pings: { onError: true }, createdAt: Date.now(), by: 'timed-send',
+                    steps: [{ type: 'chat', value: tF ? tF.text : raw, ...(tF && tF.enc ? { enc: tF.enc, encKey: tF.encKey } : {}), turn: lref.key, ping: wantPing, ...tpc, ...(tm ? { tabModel: tm } : {}) }] });
+                await set(lref, { s: 'L', ...(tF ? tF : { text: raw }), ts: Date.now(), target, sched: at, rid: rref.key, ...tpc });
                 ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true }));
                 if (st) st.textContent = '⏰ will send ' + schedFmt(at) + ' - delete the bubble to cancel';
                 return '';
@@ -6578,7 +6639,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 const tpc = editTurn ? (editTurn.topic ? { topic: editTurn.topic } : {}) : forcedTopic !== undefined ? (forcedTopic ? { topic: forcedTopic } : {}) : (sendTopic ? { topic: sendTopic } : {});   // an edit keeps its turn's topic; else the tab active when Send was pressed (★ view sends untagged)
                 // 🔒 ENCRYPTED TAB (trial 11-19): one key mode per send, so his turn and the job match. A ⌘ command stays plain (it must run).
                 // Checked BEFORE anything is taken or written: no crypto = nothing sent, words back in the box, never into the outbox.
-                const encOn = target !== 'command' && tabEncOn(tpc.topic), encMode = encModeNow();
+                const encOn = target === 'command' ? chatEncOn() : tabEncOn(tpc.topic), encMode = encModeNow(tpc.topic);   // enc-all: ⌘ sealed only under the account switch (the daemon opens job.command)
                 const encF = async txt => encOn ? await encFields(tpc.topic, txt, encMode) : { text: txt, enc: null, encKey: null };
                 if (encOn) { try { await encF('.'); } catch (e) { $('#dc-chat-status').textContent = '⚠ ' + (e.message || e) + ' - nothing was sent'; if (!ta.value) ta.value = raw; send.disabled = false; return; } }
                 const kx = (!editTurn && KIT) ? KIT.take() : { turn: {}, pre: '', post: '' };
@@ -6659,7 +6720,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 const pendingBrainAI = jobTarget === 'droplet' && !DC.mainSession ? (jobTabModel(tpc.topic) || 'droplet') : jobTarget;
                 await set(pendRef, { s: 'D', who, text: '…thinking', ts: Date.now(), pending: true, brainAI: pendingBrainAI, jobId: jref.key, ...tpc });   // jobId => reconcilePending fills it even after a reload
                 const job = target === 'command'
-                    ? { kind: 'command', command: raw, code: ykCode, chat: true, status: 'queued', createdAt: Date.now(), ping: wantPing }
+                    ? { kind: 'command', command: raw, ...(encOn ? { command: (await encF(raw)).text, enc: ENC.MARK, encKey: encMode } : {}), code: ykCode, chat: true, status: 'queued', createdAt: Date.now(), ping: wantPing }
                     : { kind: 'prompt', target: jobTarget, rough: raw, enhanced: prompt, ...(encOn ? { rough: (await encF(raw)).text, enhanced: (await encF(prompt)).text, enc: ENC.MARK, encKey: encMode } : {}), chat: true, status: 'queued', createdAt: Date.now(), ping: wantPing,
                         enhance: !!(enhOn && kdMember() && !encOn), lturn: lref.key, ...tpc, ...(jobTarget === 'droplet' && (tpc.topic || DC.defaultModel) && !DC.mainSession && jobTabModel(tpc.topic) ? { tabModel: jobTabModel(tpc.topic) } : {}), ...(editTurn ? { edited: true } : {}) };   // kdaemon: enhance server-side + which turn to annotate
                 await set(jref, job);
@@ -7702,7 +7763,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             // (2026-09-25, L: "go over the enhance, it's not doing a good job" - from a phone I cannot see; this is the evidence)
             const enhLog = (kind, info) => {
                 try { const st = statusEl; if (st && !st.textContent) { st.textContent = '✨ ' + kind + (info ? ': ' + String(info).slice(0, 60) : ''); setTimeout(() => { if (st.textContent.startsWith('✨ ' + kind)) st.textContent = ''; }, 2500); } } catch (_) {}
-                try { if (DC.base) push(ref(database, `${DC.base}/enhanceLog`), { t: Date.now(), kind, info: String(info || '').slice(0, 200), ua: navigator.userAgent.slice(0, 60) }); } catch (_) {}
+                try { if (DC.base) { const rec = { t: Date.now(), kind, info: String(info || '').slice(0, 200), ua: navigator.userAgent.slice(0, 60) }, tp = DC.topic === FAV_TAB ? '' : (DC.topic || '');
+                    if (rec.info && tabEncOn(tp)) { const m = encModeNow(tp); Promise.resolve().then(() => encryptChat(rec.info, encSecret(m))).then(b => push(ref(database, `${DC.base}/enhanceLog`), { ...rec, info: b, enc: ENC.MARK, encKey: m })).catch(() => {}); }   // enc-all: sealed (no crypto = not logged)
+                    else push(ref(database, `${DC.base}/enhanceLog`), rec); } } catch (_) {}
             };
             // --- 1. autocorrect (in the text, instantly): the word table, then sentence capitals, then double spaces ---
             // Runs on EVERY insert - a key, a swipe-typed word, dictation, iOS's own autocorrect, a paste - and looks at what
