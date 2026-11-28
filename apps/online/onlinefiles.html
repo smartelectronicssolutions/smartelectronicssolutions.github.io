@@ -1,17 +1,22 @@
 <!doctype html>
 <!-- onlinefiles - file explorer for the hub's machines (2026-11-12, L: "an explorer type thing that I can see all the
      files but maybe filter them in a few ways" + "all this same functionality across all the systems"). READ-ONLY view of
-     a file LIST: the machine's agent (Mac phone-home agent / svc-systems over SSH) writes date, size and path of each
-     file; the list stays on se (E:\Containers\ops\systems\files\<machine>\) and this page reads it through
+     a file LIST: the machine's agent (Mac/Windows phone-home agent / svc-systems over SSH) writes date, size and path of
+     each file; the list stays on se (D:\Containers\ops\systems\files\<machine>\) and this page reads it through
      checkin.luissolutions.us/files with the signed-in login's Firebase ID token (only machines that login owns; L sees
      all). Nothing on any machine is opened, moved or changed from here. "Compare" = the same file name + size found in a
-     reference list (Ferguson's iMac -> the business VM's list). -->
+     reference list (Ferguson's iMac -> the business VM's list).
+     1.1.0 (2026-11-28, L: "look more like explorer, going through files"): folder tree left (a drawer on a phone), the
+     current folder right (sub-folders first, then files), breadcrumb + Back/Up, double-click (tap on a phone) opens a
+     folder; search or any filter switches to a flat results view under the current folder, like Explorer search. The page
+     watches hosts/<id>/tools/newfiles and reloads by itself when a fresh list lands (machines index themselves on connect:
+     checkin_svc 2.1 / svc-systems 1.18). -->
 <html lang="en">
 
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="version" content="1.0.2">
+  <meta name="version" content="1.1.1">
   <title>Files</title>
   <link rel="stylesheet" href="../assets/css/online.css" />
   <link rel="icon" href="../../favicon.ico" />
@@ -20,52 +25,86 @@
   </script>
   <script type="module" src="../assets/js/auth.js"></script>
   <style>
-    .app-shell { max-width: 1200px; margin: auto; padding: 12px; }
+    .app-shell { max-width: 1280px; margin: auto; padding: 12px; }
     .hidden { display: none !important; }
-    .note { color: var(--muted); font-size: .88rem; margin: 6px 0; }
+    html, body { overflow-x: hidden; }
+    .app-shell, main, #app, #has-list { min-width: 0; }
+    .note { color: var(--muted); font-size: .88rem; margin: 6px 0; overflow-wrap: anywhere; }
+    .note.busy::before { content: ""; display: inline-block; width: .7em; height: .7em; margin-right: 6px; border-radius: 50%; border: 2px solid var(--accent); border-right-color: transparent; animation: spin 1s linear infinite; vertical-align: -1px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+    .row > * { min-width: 0; max-width: 100%; }
     .row select, .row input { padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 16px; }
-    .row input[type=search] { flex: 1; min-width: 160px; }
+    .row select { flex: 1 1 140px; }
+    .row input[type=search] { flex: 1 1 180px; }
+    .row input[type=date] { flex: 1 1 130px; }
     .row input[type=number] { width: 90px; }
     .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
     .chip { border: 1px solid var(--border); background: transparent; color: var(--text); border-radius: 999px; padding: 4px 11px; font-size: .82rem; cursor: pointer; }
-    .chip.on { background: var(--accent, #2f6fd6); border-color: transparent; color: #fff; }
-    .layout { display: grid; grid-template-columns: 280px 1fr; gap: 12px; align-items: start; }
-    @media (max-width: 760px) { .layout { grid-template-columns: 1fr; } }
-    /* OVERFLOW (L 2026-11-12 "fix the overflow"): grid items default to min-width:auto, so the table's min width pushed the column
-       (and the whole page) past the phone screen. min-width:0 lets the column shrink; the table scrolls inside .tbl-wrap instead. */
-    .layout > *, .app-shell, main { min-width: 0; }
-    html, body { overflow-x: hidden; }
-    .row > * { min-width: 0; max-width: 100%; }
-    .row select { flex: 1 1 140px; }
-    .row input[type=date] { flex: 1 1 130px; }
-    .tree { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius, 10px); padding: 8px; max-height: 70vh; overflow: auto; font-size: .84rem; }
-    @media (max-width: 760px) { .tree { max-height: 40vh; } }
-    .tree details { margin-left: 10px; }
-    .tree summary { cursor: pointer; padding: 2px 0; list-style: none; display: flex; gap: 6px; align-items: baseline; }
-    .tree summary::-webkit-details-marker { display: none; }
-    .tree summary::before { content: "▸"; color: var(--muted); width: 10px; flex: none; }
-    .tree details[open] > summary::before { content: "▾"; }
-    .tree .leaf::before { content: ""; }
-    .tree .nm { overflow-wrap: anywhere; }
-    .tree .ct { color: var(--muted); font-size: .74rem; margin-left: auto; white-space: nowrap; }
-    .tree .sel > .nm { font-weight: 700; color: var(--accent, #2f6fd6); }
-    .tbl-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius, 10px); }
-    table.ft { width: 100%; border-collapse: collapse; font-size: .84rem; }
-    table.ft th { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); cursor: pointer; white-space: nowrap; user-select: none; position: sticky; top: 0; background: var(--surface); }
-    table.ft td { padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
-    table.ft td.n { overflow-wrap: anywhere; min-width: 160px; }
-    table.ft td.f { color: var(--muted); font-size: .76rem; overflow-wrap: anywhere; min-width: 140px; }
-    table.ft td.d, table.ft td.s { white-space: nowrap; }
-    table.ft td.s { text-align: right; }
-    .cmp { font-size: .74rem; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
-    .cmp.new { background: rgba(217,72,95,.15); color: #e0566c; }
-    .cmp.same { background: rgba(46,158,91,.15); color: #2e9e5b; }
-    .cmp.name { background: rgba(217,154,30,.15); color: #d99a1e; }
-    .sum { font-size: .84rem; color: var(--muted); margin: 6px 0; }
+    .chip.on { background: var(--accent); border-color: transparent; color: var(--on-primary); }
+    /* explorer frame */
+    .xbar { display: flex; gap: 6px; align-items: center; margin: 8px 0 6px; min-width: 0; }
+    .xbar .nav { flex: none; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; padding: 5px 9px; cursor: pointer; font-size: .9rem; }
+    .xbar .nav:disabled { opacity: .4; cursor: default; }
+    .crumb { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; font-size: .86rem; }
+    .crumb button { border: 0; background: transparent; color: var(--accent); cursor: pointer; padding: 1px 3px; font: inherit; overflow-wrap: anywhere; text-align: left; max-width: 100%; }
+    .crumb button:hover { background: var(--hover); border-radius: 4px; }
+    .crumb .sep { color: var(--muted); }
+    .crumb .srch { color: var(--muted); }
+    #b-tree { display: none; }
+    .explorer { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 10px; align-items: start; }
+    .explorer > * { min-width: 0; }
+    .tree { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius, 10px); padding: 6px 4px; max-height: 75vh; overflow: auto; font-size: .84rem; }
+    .tree .tn { display: flex; align-items: center; gap: 2px; padding: 2px 4px; border-radius: 6px; cursor: pointer; user-select: none; }
+    .tree .tn:hover { background: var(--hover); }
+    .tree .tn.cur { background: var(--hover); outline: 1px solid var(--accent); }
+    .tree .tg { flex: none; width: 18px; text-align: center; color: var(--muted); border: 0; background: transparent; cursor: pointer; padding: 0; font-size: .8rem; }
+    .tree .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tree .ct { flex: none; color: var(--muted); font-size: .72rem; margin-left: 6px; }
+    .tree .kids { margin-left: 12px; }
+    .tree-head { display: none; }
+    .scrim { display: none; }
+    @media (max-width: 760px) {
+      .explorer { grid-template-columns: minmax(0, 1fr); }
+      #b-tree { display: inline-block; }
+      .tree-pane { position: fixed; top: 0; bottom: 0; left: 0; width: min(86vw, 340px); z-index: 50; transform: translateX(-105%); transition: transform .2s; background: var(--bg); padding: 10px; box-shadow: var(--shadow); display: flex; flex-direction: column; }
+      .tree-pane.open { transform: none; }
+      .tree-pane .tree { max-height: none; flex: 1; }
+      .tree-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-weight: 700; }
+      .tree-head button { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+      .scrim.on { display: block; position: fixed; inset: 0; background: var(--scrim); z-index: 40; }
+    }
+    /* contents */
+    .pane-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 6px; }
+    .sum { flex: 1; min-width: 0; font-size: .84rem; color: var(--muted); }
+    .tbl-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius, 10px); overflow: hidden; }
+    table.ft { width: 100%; border-collapse: collapse; font-size: .85rem; table-layout: fixed; }
+    table.ft th { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); cursor: pointer; white-space: nowrap; user-select: none; background: var(--surface); overflow: hidden; text-overflow: ellipsis; }
+    table.ft td { padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    table.ft col.cd { width: 9.5em; } table.ft col.cs { width: 6.5em; } table.ft col.cc { width: 7.5em; }
+    table.ft td.d, table.ft td.s { white-space: nowrap; color: var(--muted); font-size: .8rem; }
+    table.ft th.s, table.ft td.s { text-align: right; }
+    table.ft tr.it { cursor: default; }
+    table.ft tr.it:hover { background: var(--hover); }
+    table.ft tr.it.sel { background: var(--hover); outline: 1px solid var(--accent); outline-offset: -1px; }
+    table.ft tr.dir { cursor: pointer; }
+    .nmc { display: flex; gap: 8px; align-items: flex-start; min-width: 0; }
+    .ic { flex: none; width: 1.3em; text-align: center; }
+    .nmt { min-width: 0; overflow-wrap: anywhere; }
+    .sub { display: block; color: var(--muted); font-size: .74rem; overflow-wrap: anywhere; }
+    .sub .m { display: none; }
+    tr.dir .nmt > b { font-weight: 600; }
+    @media (max-width: 560px) {
+      table.ft col.cd, table.ft th.d, table.ft td.d { display: none; }
+      table.ft col.cc, table.ft th.c, table.ft td.c { display: none; }
+      .sub .m { display: inline; }
+      .xbar .nav .lbl { display: none; }
+    }
+    .cmp { font-size: .72rem; padding: 2px 7px; border-radius: 999px; white-space: nowrap; display: inline-block; }
+    .cmp.new { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
+    .cmp.same { background: color-mix(in srgb, var(--success) 18%, transparent); color: var(--success); }
+    .cmp.name { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
     .more { margin: 10px auto; display: block; }
-    .crumb { font-size: .84rem; margin: 4px 0; overflow-wrap: anywhere; }
-    .crumb button { border: 0; background: transparent; color: var(--accent, #2f6fd6); cursor: pointer; padding: 0 2px; font: inherit; }
   </style>
 </head>
 
@@ -96,33 +135,45 @@
           <button id="b-index" title="Ask the machine for a fresh full file list (read-only)">Refresh from the machine</button>
         </div>
         <p id="m-note" class="note"></p>
+        <p id="ix-note" class="note hidden"></p>
         <div id="has-list" class="hidden">
           <div class="row">
-            <input id="q" type="search" placeholder="Search name or folder" autocomplete="off" />
+            <input id="q" type="search" placeholder="Search this folder" autocomplete="off" />
             <label class="note" for="d-from" style="margin:0">Changed since</label>
             <input id="d-from" type="date" title="Changed on or after" />
             <input id="d-to" type="date" title="Modified on or before" />
             <input id="mb-min" type="number" min="0" step="0.1" placeholder="min MB" title="Smallest size in MB" />
+            <button id="b-clear" class="hidden" title="Clear search and filters (back to the folder view)">✕ Clear</button>
           </div>
           <div id="types" class="chips"></div>
           <div id="cmps" class="chips hidden"></div>
-          <div class="layout">
-            <div id="tree" class="tree"></div>
+          <div class="xbar">
+            <button id="b-tree" class="nav" title="Folders">🗂️</button>
+            <button id="b-back" class="nav" title="Back (Alt+Left)">← <span class="lbl">Back</span></button>
+            <button id="b-up" class="nav" title="Up one folder (Backspace)">↑ <span class="lbl">Up</span></button>
+            <div id="crumb" class="crumb"></div>
+          </div>
+          <div class="explorer">
+            <div id="tree-pane" class="tree-pane">
+              <div class="tree-head"><span>Folders</span><button id="b-tree-x">Close</button></div>
+              <div id="tree" class="tree" role="tree"></div>
+            </div>
             <div>
-              <div id="crumb" class="crumb"></div>
-              <div class="row" style="margin:4px 0">
-                <span id="sum" class="sum" style="flex:1"></span>
-                <button id="b-copy" title="Copy the full paths of the files shown (all pages)">Copy paths</button>
+              <div class="pane-head">
+                <span id="sum" class="sum"></span>
+                <button id="b-copy" title="Copy the full paths of the files listed (all pages)">Copy paths</button>
               </div>
               <div class="tbl-wrap">
                 <table class="ft">
-                  <thead><tr><th data-k="n">Name</th><th data-k="f">Folder</th><th data-k="d">Modified</th><th data-k="s">Size</th><th data-k="c" id="th-c" class="hidden">Compare</th></tr></thead>
+                  <colgroup><col class="cn"><col class="cd"><col class="cs"><col class="cc" id="col-c"></colgroup>
+                  <thead><tr><th data-k="n" class="n">Name</th><th data-k="d" class="d">Modified</th><th data-k="s" class="s">Size</th><th data-k="c" class="c" id="th-c">Compare</th></tr></thead>
                   <tbody id="rows"></tbody>
                 </table>
               </div>
               <button id="b-more" class="more hidden">Show more</button>
             </div>
           </div>
+          <div id="scrim" class="scrim"></div>
         </div>
       </div>
     </div>
@@ -134,13 +185,18 @@
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const API = (() => { try { return localStorage.getItem("sy-checkin") || "https://checkin.luissolutions.us"; } catch (_) { return "https://checkin.luissolutions.us"; } })();
     const TYPES = [
-      ["all", "All"], ["pdf", "PDF", /\.pdf$/i], ["xls", "Excel", /\.(xlsx?|xlsm|csv|numbers)$/i], ["doc", "Word", /\.(docx?|rtf|pages|txt)$/i],
-      ["cad", "CAD", /\.(dwg|dxf|rvt|skp|pln|vwx)$/i], ["img", "Photos", /\.(jpe?g|png|heic|tiff?|gif|webp|raw|cr2|nef|psd)$/i],
-      ["vid", "Video", /\.(mov|mp4|m4v|avi|mkv)$/i], ["zip", "Zip", /\.(zip|rar|7z|tar|gz|dmg)$/i], ["other", "Other"]];
+      ["all", "All"], ["pdf", "PDF", /\.pdf$/i, "📕"], ["xls", "Excel", /\.(xlsx?|xlsm|csv|numbers)$/i, "📊"], ["doc", "Word", /\.(docx?|rtf|pages|txt)$/i, "📝"],
+      ["cad", "CAD", /\.(dwg|dxf|rvt|skp|pln|vwx)$/i, "📐"], ["img", "Photos", /\.(jpe?g|png|heic|tiff?|gif|webp|raw|cr2|nef|psd)$/i, "🖼️"],
+      ["vid", "Video", /\.(mov|mp4|m4v|avi|mkv)$/i, "🎬"], ["zip", "Zip", /\.(zip|rar|7z|tar|gz|dmg)$/i, "🗜️"], ["other", "Other", null, "📄"]];
+    const ICON = Object.fromEntries(TYPES.filter((t) => t[3]).map((t) => [t[0], t[3]]));
     const CMPS = [["all", "All"], ["new", "🆕 Not on it"], ["name", "⚠️ Same name, other size"], ["same", "✅ Already there"]];
+    const BADGE = { new: '<span class="cmp new">🆕 not on it</span>', same: '<span class="cmp same">✅ there</span>', name: '<span class="cmp name">⚠️ other size</span>' };
     const PAGE = 500;
-    let M = [], ROWS = [], HOME = "", F = { type: "all", cmp: "all", folder: "" }, SORT = { k: "d", dir: -1 }, shown = PAGE, compareLabel = null;
-    const fmtMB = (b) => b >= 1073741824 ? (b / 1073741824).toFixed(2) + " GB" : b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
+    const TOUCH = matchMedia("(hover: none), (pointer: coarse)");
+    let M = [], ROWS = [], ROOT = null, PREFIX = "", CUR = "", BACK = [], OPEN = new Set([""]);
+    let F = { type: "all", cmp: "all" }, SORT = { k: "n", dir: 1 }, shown = PAGE, compareLabel = null, curList = "", ITEMS = [], SEL = -1;
+    const fmtMB = (b) => b >= 1073741824 ? (b / 1073741824).toFixed(2) + " GB" : b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : b > 0 ? Math.max(1, Math.round(b / 1024)) + " KB" : "0 KB";
+    const machine = () => M.find((x) => x.id === $("m-pick").value);
 
     async function api(path) {
       const tok = await auth.currentUser.getIdToken();
@@ -152,7 +208,7 @@
 
     onAuthStateChanged(auth, async (user) => {
       $("app").classList.toggle("hidden", !user); $("signed-out").classList.toggle("hidden", !!user);
-      if (!user) return;
+      if (!user) { unwatch(); return; }
       try {
         M = (await api("/files")).machines || [];
         const want = new URLSearchParams(location.search).get("m") || (() => { try { return localStorage.getItem("files-m"); } catch (_) { return ""; } })();
@@ -163,31 +219,109 @@
       } catch (e) { $("m-note").textContent = "Couldn't reach the file service: " + e.message; }
     });
 
+    // list file name -> "since 2000-01-01 · 26 Nov 08:15" (the name carries the save time YYYYMMDD-HHMMSS)
+    function listWhen(n) { const m = /-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\d\d\.tsv$/.exec(n || ""); return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]) : null; }
+    function ago(t) { const h = (Date.now() - t) / 3600000; return h < 1 ? Math.max(1, Math.round(h * 60)) + " min ago" : h < 48 ? Math.round(h) + " h ago" : Math.round(h / 24) + " days ago"; }
+    function listLabel(n) { const w = listWhen(n); const s = n.replace(/^newfiles-since-/, "").replace(/-\d{8}-\d{6}\.tsv$/, ""); return (s === "2000-01-01" ? "full list" : "since " + s) + (w ? " · " + w.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""); }
+
     async function load(list) {
       const id = $("m-pick").value; if (!id) return;
       try { localStorage.setItem("files-m", id); } catch (_) {}
+      watch();
       $("m-note").textContent = "Loading…";
       try {
         const j = await api(`/files/${encodeURIComponent(id)}${list ? "?list=" + encodeURIComponent(list) : ""}`);
         ROWS = (j.rows || []).map(([d, s, p, c]) => ({ d, s, p, c }));
-        compareLabel = j.compare || null;
-        $("l-pick").innerHTML = (j.lists || []).map((n) => `<option value="${esc(n)}">${esc(n.replace(/^newfiles-since-/, "since ").replace(/\.tsv$/, ""))}</option>`).join("");
+        compareLabel = j.compare || null; curList = j.list || "";
+        $("l-pick").innerHTML = (j.lists || []).map((n) => `<option value="${esc(n)}">${esc(listLabel(n))}</option>`).join("");
         if (j.list) $("l-pick").value = j.list;
-        HOME = commonHome(ROWS);
-        ROWS.forEach((r) => { r.rel = rel(r.p); const i = r.rel.lastIndexOf("/"); r.name = r.rel.slice(i + 1); r.dir = i > 0 ? r.rel.slice(0, i) : ""; r.ty = typeOf(r.name); });
-        F.folder = "";
+        build();
         $("has-list").classList.toggle("hidden", !ROWS.length);
-        $("m-note").textContent = ROWS.length ? `${ROWS.length.toLocaleString()} files in this list${compareLabel ? " · compared against " + compareLabel : ""}` : "No file list for this machine yet - on the hub's Systems card pick it and tap “New files since” (use 2000-01-01 for everything).";
-        $("cmps").classList.toggle("hidden", !compareLabel); $("th-c").classList.toggle("hidden", !compareLabel);
-        drawChips(); drawTree(); render();
+        const w = listWhen(curList);
+        $("m-note").textContent = ROWS.length ? `${ROWS.length.toLocaleString()} files${w ? " · listed " + ago(w.getTime()) : ""}${compareLabel ? " · compared against " + compareLabel : ""}`
+          : curList ? "The newest list from this machine is empty." : "No file list for this machine yet - it indexes itself the next time it connects, or tap “Refresh from the machine”.";
+        $("cmps").classList.toggle("hidden", !compareLabel);
+        ["th-c", "col-c"].forEach((x) => $(x).classList.toggle("hidden", !compareLabel));
+        const want = (() => { try { return localStorage.getItem("files-p:" + id) || ""; } catch (_) { return ""; } })();
+        BACK = []; OPEN = new Set([""]); shown = PAGE;
+        go(find(want) ? want : "", false);
+        drawChips();
       } catch (e) { $("m-note").textContent = "Couldn't load: " + e.message; }
     }
-    function commonHome(rows) {   // strip /Users/<name>/ or C:\Users\<name>\ (whichever the list uses)
-      const p = (rows[0] || {}).p || ""; const m = p.match(/^(\/Users\/[^/]+\/|\/home\/[^/]+\/|[A-Za-z]:\\Users\\[^\\]+\\)/); return m ? m[1] : "";
-    }
-    function rel(p) { let r = HOME && p.startsWith(HOME) ? p.slice(HOME.length) : p; r = r.replace(/\\/g, "/").replace(/^Library\/CloudStorage\//, "☁ "); return r; }
-    function typeOf(n) { for (const [k, , re] of TYPES) if (re && re.test(n)) return k; return "other"; }
 
+    // ---- model: common folder prefix -> tree of folders ----
+    function build() {
+      PREFIX = "";
+      if (ROWS.length) {
+        const norm = (p) => p.replace(/\\/g, "/");
+        let pre = norm(ROWS[0].p); pre = pre.slice(0, pre.lastIndexOf("/") + 1);
+        for (const r of ROWS) { const p = norm(r.p); while (pre && !p.startsWith(pre)) { pre = pre.slice(0, pre.lastIndexOf("/", pre.length - 2) + 1); } if (!pre) break; }
+        PREFIX = pre;
+      }
+      ROOT = { name: "", path: "", kids: new Map(), files: [], n: 0, b: 0, d: "" };
+      for (const r of ROWS) {
+        let rel = r.p.replace(/\\/g, "/").slice(PREFIX.length).replace(/^Library\/CloudStorage\//, "☁ ");
+        const i = rel.lastIndexOf("/");
+        r.name = rel.slice(i + 1); r.dir = i > 0 ? rel.slice(0, i) : ""; r.rel = rel; r.ty = typeOf(r.name); r.lc = rel.toLowerCase();
+        let node = ROOT; add(node, r);
+        if (r.dir) for (const part of r.dir.split("/")) {
+          let k = node.kids.get(part);
+          if (!k) { k = { name: part, path: node.path ? node.path + "/" + part : part, kids: new Map(), files: [], n: 0, b: 0, d: "", up: node }; node.kids.set(part, k); }
+          node = k; add(node, r);
+        }
+        node.files.push(r);
+      }
+    }
+    function add(node, r) { node.n++; node.b += r.s; if (r.d > node.d) node.d = r.d; }
+    function typeOf(n) { for (const [k, , re] of TYPES) if (re && re.test(n)) return k; return "other"; }
+    function find(path) { if (!ROOT) return null; let node = ROOT; if (!path) return node; for (const part of path.split("/")) { node = node.kids.get(part); if (!node) return null; } return node; }
+    const rootName = () => { const m = machine(); return m ? m.label : "This machine"; };
+
+    // ---- navigation ----
+    function go(path, remember = true) {
+      if (!find(path)) path = "";
+      if (remember && path !== CUR) BACK.push(CUR);
+      CUR = path; SEL = -1; shown = PAGE;
+      try { localStorage.setItem("files-p:" + $("m-pick").value, CUR); } catch (_) {}
+      if (path) { const parts = path.split("/"); for (let i = 0; i <= parts.length; i++) OPEN.add(parts.slice(0, i).join("/")); }
+      drawTree(); render();
+      const cur = $("tree").querySelector(".tn.cur"); if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: "nearest" });
+    }
+    function up() { if (!CUR) return; go(CUR.includes("/") ? CUR.slice(0, CUR.lastIndexOf("/")) : ""); }
+    function back() { if (!BACK.length) return; let p = BACK.pop(); while (p !== "" && !find(p) && BACK.length) p = BACK.pop(); CUR = "__"; go(find(p) ? p : "", false); }
+    $("b-up").addEventListener("click", up);
+    $("b-back").addEventListener("click", back);
+    $("crumb").addEventListener("click", (e) => { const b = e.target.closest("[data-p]"); if (b) go(b.dataset.p); });
+    document.addEventListener("keydown", (e) => {
+      if ($("has-list").classList.contains("hidden") || e.target.closest("input,select,textarea")) return;
+      if (e.key === "Backspace") { e.preventDefault(); up(); }
+      else if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); back(); }
+      else if (e.key === "Enter" && SEL >= 0 && ITEMS[SEL] && ITEMS[SEL].node) go(ITEMS[SEL].node.path);
+    });
+
+    // ---- tree (left; a drawer on a phone). Only open branches are drawn - big lists stay fast ----
+    function drawTree() {
+      const kidsHtml = (node) => [...node.kids.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true })).map(nodeHtml).join("");
+      const nodeHtml = (node) => {
+        const has = node.kids.size > 0, open = OPEN.has(node.path);
+        return `<div class="tn${node.path === CUR ? " cur" : ""}" data-p="${esc(node.path)}" role="treeitem"><button class="tg" data-tg="${esc(node.path)}" tabindex="-1" aria-label="expand">${has ? (open ? "▾" : "▸") : ""}</button>` +
+          `<span class="nm">${node === ROOT ? "🖥️ " + esc(rootName()) : "📁 " + esc(node.name)}</span><span class="ct">${node.n.toLocaleString()}</span></div>` +
+          (has && open ? `<div class="kids">${kidsHtml(node)}</div>` : "");
+      };
+      $("tree").innerHTML = ROOT ? nodeHtml(ROOT) : "";
+    }
+    $("tree").addEventListener("click", (e) => {
+      const tg = e.target.closest("[data-tg]");
+      if (tg) { const p = tg.dataset.tg; OPEN.has(p) ? OPEN.delete(p) : OPEN.add(p); drawTree(); return; }
+      const tn = e.target.closest(".tn"); if (!tn) return;
+      clearFilters(false); go(tn.dataset.p); drawer(false);
+    });
+    function drawer(on) { $("tree-pane").classList.toggle("open", on); $("scrim").classList.toggle("on", on); }
+    $("b-tree").addEventListener("click", () => drawer(true));
+    $("b-tree-x").addEventListener("click", () => drawer(false));
+    $("scrim").addEventListener("click", () => drawer(false));
+
+    // ---- chips ----
     function drawChips() {
       const cnt = {}; ROWS.forEach((r) => { cnt[r.ty] = (cnt[r.ty] || 0) + 1; });
       $("types").innerHTML = TYPES.map(([k, l]) => `<button class="chip${F.type === k ? " on" : ""}" data-t="${k}">${l}${k === "all" ? "" : ` <small>${cnt[k] || 0}</small>`}</button>`).join("");
@@ -196,77 +330,120 @@
     }
     $("types").addEventListener("click", (e) => { const b = e.target.closest("[data-t]"); if (!b) return; F.type = b.dataset.t; drawChips(); shown = PAGE; render(); });
     $("cmps").addEventListener("click", (e) => { const b = e.target.closest("[data-c]"); if (!b) return; F.cmp = b.dataset.c; drawChips(); shown = PAGE; render(); });
-
-    function drawTree() {   // folder tree with file counts; top level open
-      const root = { k: {}, n: 0, b: 0 };
-      for (const r of ROWS) { let node = root; node.n++; node.b += r.s; for (const part of (r.dir ? r.dir.split("/") : [])) { node = node.k[part] || (node.k[part] = { k: {}, n: 0, b: 0 }); node.n++; node.b += r.s; } }
-      const html = (node, path, depth) => Object.keys(node.k).sort((a, b) => node.k[b].n - node.k[a].n).map((name) => {
-        const c = node.k[name], p = path ? path + "/" + name : name, kids = Object.keys(c.k).length;
-        const lab = `<span class="nm">${esc(name)}</span><span class="ct">${c.n.toLocaleString()} · ${fmtMB(c.b)}</span>`;
-        return kids ? `<details${depth < 1 ? " open" : ""}><summary data-p="${esc(p)}">${lab}</summary>${html(c, p, depth + 1)}</details>`
-          : `<details><summary class="leaf" data-p="${esc(p)}">${lab}</summary></details>`;
-      }).join("");
-      $("tree").innerHTML = `<details open><summary data-p="" class="sel"><span class="nm">All folders</span><span class="ct">${root.n.toLocaleString()} · ${fmtMB(root.b)}</span></summary>${html(root, "", 0)}</details>`;
+    function clearFilters(draw = true) {
+      ["q", "d-from", "d-to", "mb-min"].forEach((id) => { $(id).value = ""; }); F.type = "all"; F.cmp = "all";
+      if (draw) { drawChips(); shown = PAGE; render(); } else drawChips();
     }
-    $("tree").addEventListener("click", (e) => {
-      const s = e.target.closest("summary"); if (!s) return;
-      if (e.target.closest(".nm") || s.classList.contains("leaf")) e.preventDefault();   // name = choose the folder; arrow = open/close
-      F.folder = s.dataset.p; $("tree").querySelectorAll("summary.sel").forEach((x) => x.classList.remove("sel")); s.classList.add("sel"); shown = PAGE; render();
-    });
-    $("crumb").addEventListener("click", (e) => { const b = e.target.closest("[data-p]"); if (!b) return; F.folder = b.dataset.p; shown = PAGE; render(); });
+    $("b-clear").addEventListener("click", () => clearFilters());
 
-    function filtered() {
+    // ---- contents (right) ----
+    const flatMode = () => !!($("q").value.trim() || $("d-from").value || $("d-to").value || parseFloat($("mb-min").value) || F.type !== "all" || F.cmp !== "all");
+    function matches() {
       const q = $("q").value.trim().toLowerCase(), from = $("d-from").value, to = $("d-to").value, mb = parseFloat($("mb-min").value) || 0;
-      return ROWS.filter((r) => (F.type === "all" || r.ty === F.type) && (F.cmp === "all" || r.c === F.cmp)
-        && (!F.folder || r.dir === F.folder || r.dir.startsWith(F.folder + "/"))
-        && (!q || r.rel.toLowerCase().includes(q)) && (!from || r.d.slice(0, 10) >= from) && (!to || r.d.slice(0, 10) <= to)
-        && (!mb || r.s >= mb * 1048576));
+      const pre = CUR ? CUR.toLowerCase() + "/" : "";
+      return ROWS.filter((r) => (!pre || r.lc.startsWith(pre)) && (F.type === "all" || r.ty === F.type) && (F.cmp === "all" || r.c === F.cmp)
+        && (!q || r.lc.slice(pre.length).includes(q)) && (!from || r.d.slice(0, 10) >= from) && (!to || r.d.slice(0, 10) <= to) && (!mb || r.s >= mb * 1048576));
+    }
+    function cmpFiles(a, b) {
+      const k = SORT.k, dir = SORT.dir;
+      const va = k === "s" ? a.s : k === "d" ? a.d : k === "c" ? (a.c || "") : a.name.toLowerCase();
+      const vb = k === "s" ? b.s : k === "d" ? b.d : k === "c" ? (b.c || "") : b.name.toLowerCase();
+      return va < vb ? -dir : va > vb ? dir : 0;
+    }
+    function cmpDirs(a, b) {
+      const k = SORT.k, dir = SORT.dir;
+      const va = k === "s" ? a.b : k === "d" ? a.d : a.name.toLowerCase(), vb = k === "s" ? b.b : k === "d" ? b.d : b.name.toLowerCase();
+      return va < vb ? -dir : va > vb ? dir : 0;
     }
     function render() {
-      const list = filtered();
-      const k = SORT.k, dir = SORT.dir;
-      list.sort((a, b) => { const va = k === "n" ? a.name.toLowerCase() : k === "f" ? a.dir.toLowerCase() : k === "s" ? a.s : k === "c" ? a.c : a.d;
-        const vb = k === "n" ? b.name.toLowerCase() : k === "f" ? b.dir.toLowerCase() : k === "s" ? b.s : k === "c" ? b.c : b.d; return va < vb ? -dir : va > vb ? dir : 0; });
-      const bytes = list.reduce((t, r) => t + r.s, 0);
-      $("sum").textContent = `${list.length.toLocaleString()} of ${ROWS.length.toLocaleString()} files · ${fmtMB(bytes)}`;
-      const parts = F.folder ? F.folder.split("/") : [];
-      $("crumb").innerHTML = `<button data-p="">All</button>` + parts.map((p, i) => ` / <button data-p="${esc(parts.slice(0, i + 1).join("/"))}">${esc(p)}</button>`).join("");
-      const badge = { new: '<span class="cmp new">🆕 not on it</span>', same: '<span class="cmp same">✅ there</span>', name: '<span class="cmp name">⚠️ other size</span>' };
-      $("rows").innerHTML = list.slice(0, shown).map((r) => `<tr title="${esc(r.p)}"><td class="n">${esc(r.name)}</td><td class="f">${esc(r.dir)}</td><td class="d">${esc(r.d)}</td><td class="s">${fmtMB(r.s)}</td>${compareLabel ? `<td>${badge[r.c] || ""}</td>` : ""}</tr>`).join("")
-        || `<tr><td colspan="5" class="note">No files match.</td></tr>`;
-      $("b-more").classList.toggle("hidden", list.length <= shown);
-      $("b-more").textContent = `Show more (${(list.length - shown).toLocaleString()} left)`;
-      document.querySelectorAll("table.ft th").forEach((th) => { th.textContent = th.textContent.replace(/ [▲▼]$/, "") + (th.dataset.k === k ? (dir > 0 ? " ▲" : " ▼") : ""); });
-      render.last = list;
+      const flat = flatMode(), node = find(CUR) || ROOT;
+      $("b-clear").classList.toggle("hidden", !flat);
+      $("b-up").disabled = !CUR; $("b-back").disabled = !BACK.length;
+      // breadcrumb
+      const parts = CUR ? CUR.split("/") : [];
+      $("crumb").innerHTML = `<button data-p="">🖥️ ${esc(rootName())}</button>` + parts.map((p, i) => `<span class="sep">›</span><button data-p="${esc(parts.slice(0, i + 1).join("/"))}">${esc(p)}</button>`).join("")
+        + (flat ? `<span class="sep">›</span><span class="srch">🔍 results</span>` : "");
+      $("crumb").title = PREFIX + CUR;
+      let files, dirs = [];
+      if (flat) { files = matches().sort(cmpFiles); }
+      else { dirs = node ? [...node.kids.values()].sort(cmpDirs) : []; files = node ? node.files.slice().sort(cmpFiles) : []; }
+      ITEMS = dirs.map((d) => ({ node: d })).concat(files.map((r) => ({ r })));
+      const bytes = files.reduce((t, r) => t + r.s, 0);
+      $("sum").textContent = flat ? `${files.length.toLocaleString()} matching files under ${CUR ? "this folder" : "all folders"} · ${fmtMB(bytes)}`
+        : `${dirs.length ? dirs.length.toLocaleString() + (dirs.length === 1 ? " folder · " : " folders · ") : ""}${files.length.toLocaleString()} file${files.length === 1 ? "" : "s"} here · ${fmtMB(node ? node.b : 0)} in all (${(node ? node.n : 0).toLocaleString()} files)`;
+      const cmpCol = !!compareLabel;
+      $("rows").innerHTML = ITEMS.slice(0, shown).map((it, i) => {
+        if (it.node) {
+          const d = it.node, items = d.kids.size + d.files.length;
+          return `<tr class="it dir${i === SEL ? " sel" : ""}" data-i="${i}" title="${esc(PREFIX + d.path)}"><td><div class="nmc"><span class="ic">📁</span><span class="nmt"><b>${esc(d.name)}</b><span class="sub">${items.toLocaleString()} item${items === 1 ? "" : "s"} · ${d.n.toLocaleString()} files<span class="m"> · ${esc(d.d.slice(0, 10))}</span></span></span></div></td>`
+            + `<td class="d">${esc(d.d)}</td><td class="s">${fmtMB(d.b)}</td>${cmpCol ? `<td class="c"></td>` : ""}</tr>`;
+        }
+        const r = it.r;
+        return `<tr class="it${i === SEL ? " sel" : ""}" data-i="${i}" title="${esc(r.p)}"><td><div class="nmc"><span class="ic">${ICON[r.ty] || "📄"}</span><span class="nmt">${esc(r.name)}`
+          + `<span class="sub">${flat && r.dir !== CUR ? "📁 " + esc(CUR && r.dir.startsWith(CUR + "/") ? r.dir.slice(CUR.length + 1) : r.dir || "/") : ""}<span class="m">${flat && r.dir !== CUR ? " · " : ""}${esc(r.d)}${cmpCol && BADGE[r.c] ? " " + BADGE[r.c] : ""}</span></span></span></div></td>`
+          + `<td class="d">${esc(r.d)}</td><td class="s">${fmtMB(r.s)}</td>${cmpCol ? `<td class="c">${BADGE[r.c] || ""}</td>` : ""}</tr>`;
+      }).join("") || `<tr><td colspan="4" class="note">${flat ? "No files match." : "This folder is empty."}</td></tr>`;
+      $("b-more").classList.toggle("hidden", ITEMS.length <= shown);
+      $("b-more").textContent = `Show more (${(ITEMS.length - shown).toLocaleString()} left)`;
+      document.querySelectorAll("table.ft th").forEach((th) => { th.textContent = th.textContent.replace(/ [▲▼]$/, "") + (th.dataset.k === SORT.k ? (SORT.dir > 0 ? " ▲" : " ▼") : ""); });
+      render.files = files;
     }
+    $("rows").addEventListener("click", (e) => {
+      const tr = e.target.closest("tr[data-i]"); if (!tr) return;
+      const it = ITEMS[+tr.dataset.i]; if (!it) return;
+      if (it.node && TOUCH.matches) { clearFilters(false); return go(it.node.path); }   // phone: one tap opens
+      SEL = +tr.dataset.i; $("rows").querySelectorAll("tr.sel").forEach((x) => x.classList.remove("sel")); tr.classList.add("sel");
+    });
+    $("rows").addEventListener("dblclick", (e) => {
+      const tr = e.target.closest("tr[data-i]"); if (!tr) return;
+      const it = ITEMS[+tr.dataset.i];
+      if (it && it.node) { clearFilters(false); go(it.node.path); }
+      else if (it && it.r && flatMode() && find(it.r.dir)) { clearFilters(false); go(it.r.dir); }   // search hit -> open its folder
+    });
     document.querySelector("table.ft thead").addEventListener("click", (e) => { const th = e.target.closest("th[data-k]"); if (!th) return; SORT = { k: th.dataset.k, dir: SORT.k === th.dataset.k ? -SORT.dir : (th.dataset.k === "d" || th.dataset.k === "s" ? -1 : 1) }; render(); });
     $("b-more").addEventListener("click", () => { shown += PAGE; render(); });
     ["q", "d-from", "d-to", "mb-min"].forEach((id) => $(id).addEventListener("input", () => { shown = PAGE; clearTimeout(render.t); render.t = setTimeout(render, 150); }));
     $("m-pick").addEventListener("change", () => load());
     $("l-pick").addEventListener("change", () => load($("l-pick").value));
     $("b-reload").addEventListener("click", () => load($("l-pick").value));
-    // REFRESH FROM THE MACHINE (L 2026-11-12: "we're putting the new files since in the explorer"): the machine always sends its FULL
-    // list (date 2000-01-01); "Changed since" above filters it here. Queued like the Systems card does: phone-home Mac -> owner's macq,
-    // SSH machine -> owner's systems/req. The page watches hosts/<id>/tools/newfiles and reloads when it lands.
-    let watchOff = null;
-    $("b-index").addEventListener("click", async () => {
-      const id = $("m-pick").value, m = M.find((x) => x.id === id); if (!m || !m.owner) return;
-      const B = `${m.owner}/console/systems`;
-      if (m.via === "phonehome") { await set(push(ref(database, `${B}/macq/${id}`)), { kind: "newfiles", app: "2000-01-01", at: Date.now() }); await set(ref(database, `${B}/macqv/${id}`), Date.now()); }
-      else await set(push(ref(database, `${B}/req`)), { host: id, action: "newfiles", app: "2000-01-01", status: "queued", createdAt: Date.now() });
-      $("m-note").textContent = m.via === "phonehome" ? "Asked the Mac for a fresh list - it runs at its next check-in (up to 10 min). This page reloads when it lands." : "Asked for a fresh list - usually under a minute. This page reloads when it lands.";
-      if (watchOff) watchOff();
-      const t0 = Date.now();
-      watchOff = onValue(ref(database, `${B}/hosts/${id}/tools/newfiles`), (snap) => {
+
+    // ---- INDEX STATUS: the machines index themselves on connect (checkin_svc 2.1 / svc-systems 1.18). Watch the tool node of the
+    // machine on screen; a finished list that is not the one shown -> reload by itself. ----
+    let watchOff = null, watchId = "";
+    function unwatch() { if (watchOff) { try { watchOff(); } catch (_) {} } watchOff = null; watchId = ""; }
+    function watch() {
+      const m = machine(); if (!m || !m.owner) return unwatch();
+      if (watchId === m.id && watchOff) return;
+      unwatch(); watchId = m.id;
+      const ix = $("ix-note");
+      watchOff = onValue(ref(database, `${m.owner}/console/systems/hosts/${m.id}/tools/newfiles`), (snap) => {
         const v = snap.val() || {};
-        if ((v.at || 0) < t0) return;
-        if (v.state === "done") { watchOff(); watchOff = null; load(); }
-        else if (v.state === "error") { $("m-note").textContent = "The machine said: " + (v.msg || "error"); }
-        else if (v.msg) $("m-note").textContent = v.msg;
-      });
+        ix.classList.remove("busy");
+        if (v.state === "sent" || v.state === "running" || v.state === "waiting") {
+          ix.textContent = (v.state === "waiting" ? "Waiting: " : "Indexing… ") + (v.msg || (v.state === "running" ? "the machine is listing its files" : ""));
+          ix.classList.toggle("busy", v.state !== "waiting"); ix.classList.remove("hidden");
+        } else if (v.state === "error") {
+          ix.textContent = "Last index failed: " + (v.msg || "error") + (v.at ? " (" + ago(v.at) + ")" : ""); ix.classList.remove("hidden");
+        } else if (v.state === "done" && v.file && v.file !== curList && (!curList || (listWhen(v.file) || 0) > (listWhen(curList) || 0))) {
+          ix.textContent = "A fresh list landed - loading it…"; ix.classList.remove("hidden"); load();
+        } else ix.classList.add("hidden");
+      }, () => { ix.classList.add("hidden"); });
+    }
+
+    // REFRESH FROM THE MACHINE: the machine always sends its FULL list (date 2000-01-01); "Changed since" filters it here. Queued like the
+    // Systems card does: phone-home machine -> owner's macq, SSH machine -> owner's systems/req. The watcher above reloads when it lands.
+    $("b-index").addEventListener("click", async () => {
+      const m = machine(); if (!m || !m.owner) return;
+      const B = `${m.owner}/console/systems`, id = m.id;
+      try {
+        if (m.via === "phonehome") { await set(push(ref(database, `${B}/macq/${id}`)), { kind: "newfiles", app: "2000-01-01", at: Date.now() }); await set(ref(database, `${B}/macqv/${id}`), Date.now()); }
+        else await set(push(ref(database, `${B}/req`)), { host: id, action: "newfiles", app: "2000-01-01", status: "queued", createdAt: Date.now() });
+        $("m-note").textContent = m.via === "phonehome" ? "Asked the machine for a fresh list - it runs at its next check-in (5-10 min). This page reloads when it lands." : "Asked for a fresh list - usually under a minute. This page reloads when it lands.";
+        watch();
+      } catch (e) { $("m-note").textContent = "Couldn't queue it: " + e.message; }
     });
     $("b-copy").addEventListener("click", async () => {
-      const list = render.last || []; const txt = list.map((r) => r.p).join("\n");
+      const list = render.files || []; const txt = list.map((r) => r.p).join("\n");
       try { await navigator.clipboard.writeText(txt); $("sum").textContent = `Copied ${list.length.toLocaleString()} paths.`; } catch (_) { $("sum").textContent = "Copy blocked by the browser."; }
     });
   </script>
