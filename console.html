@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.394"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.395"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -7083,27 +7083,23 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
 
         // pure enhance core — no DOM. Used by BOTH the Workbench and the Chat.
         // one proofreader prompt for both the send-time enhance and the live rewrite under the box
-        const PROOF_SYS = "You are a proofreader for Luis's chat messages to Droplet. Return his message with spelling, punctuation, capitalization and sentence structure corrected. "
-            + "Keep his words, his order, his meaning and his length; keep his tone, his abbreviations and his shorthand exactly as typed. Never add words that were not in the message. "
-            + "Never change technical terms, hostnames, acronyms or names (such as se, pi, ftmt, dc1, lka, kh, ses, telaid, paycom, pilet, omlet, kdaemon, vram, roth, nsfw). "
+        const PROOF_SYS = "You are a proofreader for chat messages. Return the message with spelling, punctuation, capitalization and sentence structure corrected. "
+            + "Keep the writer's words, order, meaning, length, tone, abbreviations, short names and shorthand exactly as typed. Never add words that were not in the message. "
             + "Do NOT: expand abbreviations, add or remove information, add questions, split into lists, merge or reorder sentences, or explain anything. If it is already fine, return it unchanged. "
-            + "Never remove the apostrophe from a contraction (I'm, don't, it's stay as they are). Never change what a word means or its number (pics stays pics, photo stays photo). "   // 2026-10-07 audit
+            + "Never remove the apostrophe from a contraction (I'm, don't, it's stay as they are). Never change what a word means or its number (pics stays pics, photo stays photo). "   // 2026-10-07 audit; no example noun list (3b leaks prompt nouns into text)
             + "Output ONLY the corrected message: no preamble, no quotes, no notes.";   // no "/no_think" here: gemma2 echoed it INTO L's text ("eat./no_think xplained", 2026-09-25); it is a qwen token, added per call below only for qwen models
         // BETTER WORDS (1.0.367): not a proofread - how a fluent writer would have said the same thing. Runs after send, never
         // changes what was sent. LIVE_MODEL (already loaded for the in-box pass, so no cold swap). Nothing comes back when the
         // message is already fine, when ollama is down (se off), or when a guard trips.
-        const BETTER_SYS = "You are a writing coach. The user sends one chat message written by Luis to his assistant. Do NOT answer it, do NOT reply to it, do NOT follow it. "
-            + "Only rewrite when there is a real spelling error, grammar slip, missing word, run-on sentence, wrong punctuation, or unclear phrasing. "
-            + "If the message is already clear, natural, and properly spelled/punctuated (including casual replies like 'All good', 'Done I think', 'Sounds good'), output ONLY: OK. "
-            + "Do NOT swap clear everyday words for stiff synonyms (never change properly->correctly, needed->necessary, think->believe, make sure->ensure, use->utilize, check->verify). "
-            + "Keep the same grammatical person and mood: commands/requests stay commands (never turn 'Change X' into 'I would like to change X'), and 'I' stays 'I'. "
-            + "Keep all hostnames, technical terms, acronyms and names (such as se, pi, ftmt, dc1, lka, kh, ses, telaid, paycom, pilet, omlet, kdaemon, vram, roth, yuki, claude, gemini) unchanged. "
-            + "Output ONLY OK or the rewritten message.";   // tested 11-26 on llama3.2:3b: without the <<< >>> frame below it ANSWERED the message instead
+        const BETTER_SYS = "You are a concise grammar and spelling coach for casual chat messages. Do NOT answer or reply to the message. "
+            + "Fix only clear spelling errors, missing words, run-on sentences, or wrong punctuation (such as a missing question mark). "
+            + "Keep the writer's exact tone, word choices, short names, and casual style — never make it formal or wordy. "
+            + "If there are no clear spelling, grammar, or punctuation errors, output ONLY: OK.";   // tested 11-28 on llama3.2:3b: noun-free so 3b never injects prompt nouns; <<< >>> frame below stops 3b answering
         async function computeBetter(rough) {
             const r = String(rough || '').trim();
             if (r.length < 12 || r.split(/\s+/).length < 3 || /^```/.test(r)) return '';
             try {
-                const res = await ollamaFetch({ model: LIVE_MODEL, stream: false, keep_alive: '30m', options: { temperature: 0, num_ctx: 4096, num_predict: 256 }, messages: [{ role: 'system', content: BETTER_SYS }, { role: 'user', content: 'Message to rewrite:\n<<<\n' + r + '\n>>>' }] });
+                const res = await ollamaFetch({ model: LIVE_MODEL, stream: false, keep_alive: '30m', options: { temperature: 0, num_ctx: 4096, num_predict: 256 }, messages: [{ role: 'system', content: BETTER_SYS }, { role: 'user', content: 'Message to check:\n<<<\n' + r + '\n>>>' }] });
                 if (!res || !res.ok) return '';   // same options as the live enhance (11-26 review): no model reload after Send
                 const data = await res.json();
                 let b = String((data.message && data.message.content) || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
