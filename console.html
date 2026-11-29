@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.403"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.404"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -634,8 +634,11 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         .dc-bub a { overflow-wrap: anywhere; word-break: break-all; }   /* a pasted long link used to push the bubble past the pane (L 2026-09-28); break-word alone doesn't shrink the min width */
         .dc-bub .dc-wait { font-style: normal; font-family: monospace; font-size: calc(0.66rem * var(--dc-fs, 1)); color: var(--muted); margin-top: 6px; line-height: 1.5; word-break: break-word; }
         .dc-bub .dc-wait:empty { display: none; }
-        /* 1.0.401 droplet + water word in a pending bubble (Order A; look = testbed/console-spinner-mock.html) */
-        .dc-pw { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-style: normal; font-size: calc(0.78rem * var(--dc-fs, 1)); color: var(--dc-purple); }
+        /* 1.0.401+ droplet + water word in a pending bubble (replaces "...thinking" as one status line; L 11-29) */
+        .dc-pw { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-style: normal; font-size: calc(0.88rem * var(--dc-fs, 1)); color: var(--dc-purple); }
+        .dc-pw.sub { margin-top: 6px; font-size: calc(0.78rem * var(--dc-fs, 1)); }
+        .dc-pw .dc-pw-sub { color: var(--muted); font-size: calc(0.76rem * var(--dc-fs, 1)); }
+        html #dc-console.s-term .dc-bub .dc-pw:not(.sub) { display: inline-flex; margin-top: 0; vertical-align: -2px; }
         .dc-drop { width: 16px; height: 16px; flex: none; transform-origin: 50% 80%; animation: dcDrip 1.6s ease-in-out infinite; }
         .dc-drop path { fill: var(--dc-purple); }
         @keyframes dcDrip { 0%,100% { transform: translateY(-1px) scale(1); opacity: 1; } 50% { transform: translateY(2px) scale(.82, 1.08); opacity: .55; } }
@@ -1847,18 +1850,21 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const opts = { month: 'short', day: 'numeric' }; if (d.getFullYear() !== now.getFullYear()) opts.year = 'numeric';
             return d.toLocaleDateString([], opts) + ', ' + tm;
         }
-        // WATER WORDS (1.0.401, Order A): ONE shared interval for every pending bubble. It starts when a pending bubble is built and
-        // stops itself on the first tick that finds no .dc-pwt in the page. The word comes from the clock, so a re-render never resets it.
+        // WATER WORDS (1.0.401+): ONE shared interval for every pending bubble; replaces "...thinking" as one status line.
+        // Word cycles even under reduced motion (text, not motion); elapsed time is clamped so clock skew never locks on word 0.
         const DC_PW_WORDS = ['Pooling', 'Rippling', 'Condensing', 'Flowing', 'Trickling', 'Welling', 'Misting', 'Gathering'];
         let dcPwTimer = null;
+        const dcPwWord = ts => DC_PW_WORDS[Math.floor(Math.max(0, Date.now() - (+ts || 0)) / 2500) % DC_PW_WORDS.length] + '\u2026';
         function dcPwTick() {
             const els = document.querySelectorAll('.dc-pwt');
-            if (!els.length) { clearInterval(dcPwTimer); dcPwTimer = null; return; }
-            els.forEach(el => { const w = DC_PW_WORDS[Math.floor((Date.now() - (+el.dataset.ts || 0)) / 2500) % DC_PW_WORDS.length] || DC_PW_WORDS[0]; if (el.textContent !== w) el.textContent = w; });
+            if (!els.length) { if (dcPwTimer !== null) { clearInterval(dcPwTimer); dcPwTimer = null; } return; }
+            els.forEach(el => { const w = dcPwWord(el.dataset.ts); if (el.textContent !== w) el.textContent = w; });
         }
-        function dcPwEnsure() {
+        function dcPwSync() {
+            const els = document.querySelectorAll('.dc-pwt');
+            if (!els.length) { if (dcPwTimer !== null) { clearInterval(dcPwTimer); dcPwTimer = null; } return; }
+            els.forEach(el => { const w = dcPwWord(el.dataset.ts); if (el.textContent !== w) el.textContent = w; });
             if (dcPwTimer === null) dcPwTimer = setInterval(dcPwTick, 2500);
-            setTimeout(dcPwTick, 0);
         }
         function bubbleHtml(t, clean) {
             const R = DC.remote;
@@ -1916,7 +1922,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             // the stamp rides the name line too (L, 2026-09-24: "also after where it says Droplet or its name")
             // WAIT LINE (2026-09-24, L: "when I'm waiting for something can it show how much token count then some
             // other useful bit of info about backend"): a pending bubble carries a live line painted by paintWait().
-            const pw = pend ? (dcPwEnsure(), `<div class="dc-pw"><svg class="dc-drop" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 C8 1.5 3 7 3 10.2 A5 5 0 0 0 13 10.2 C13 7 8 1.5 8 1.5 Z"/></svg><span class="dc-pwt" data-ts="${+t.ts || 0}">${DC_PW_WORDS[0]}</span></div>`) : '';   // 1.0.401: no newline or indent inside (the bubble is pre-wrap)
+            const pendDef = pend ? String(cardBody || '').trim().match(/^(?:\u2026|\.{3})\s*thinking(?:\s*\((.+)\))?$/i) : null;
+            const pwSub = pend && !pendDef && String(cardBody || '').trim();
+            const pwBrain = pendDef && pendDef[1] ? `<span class="dc-pw-sub">(${esc(pendDef[1])})</span>` : '';
+            const pw = pend ? `<div class="dc-pw${pwSub ? ' sub' : ''}"><svg class="dc-drop" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 C8 1.5 3 7 3 10.2 A5 5 0 0 0 13 10.2 C13 7 8 1.5 8 1.5 Z"/></svg><span class="dc-pwt" data-ts="${+t.ts || 0}">${DC_PW_WORDS[0]}\u2026</span>${pwBrain}</div>` : '';   // no newline or indent inside (the bubble is pre-wrap)
             const wait = pend ? `<div class="dc-wait" data-k="${esc(t.__k || '')}"></div>` + (t.pic ? `<button type="button" class="dc-btn ghost sm" data-pic-x="${esc(t.__k || '')}" style="margin-top:6px" title="stop drawing">✕ cancel</button>` : '') : '';   // 1.0.289: a picture being drawn can be stopped
             // MESSENGER KIT (2026-10-15): reply quote, attachments, reaction, ✓/✓✓ ticks, big lone emoji, YouTube card
             const qt = t.replyTo && t.replyTo.text ? `<div class="dc-quote" data-jump="${esc(t.replyTo.k || '')}" title="tap to jump to it"><b>↩ ${esc(t.replyTo.who || '')}</b> ${esc(String(t.replyTo.text).slice(0, 140))}</div>` : '';
@@ -1942,7 +1951,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             // key and reused while those 3 are identical - same HTML out, no formatting pass. (The bubble compare in renderChat is unchanged.)
             const tidy = !me && clean && !t.pending, mk = t.__k || '', mm = mk && DC.richMemo ? DC.richMemo[mk] : null;
             let bodyHtml;
-            if (jumbo) bodyHtml = `<span class="dc-jumbo">${esc(bt)}</span>`;
+            if (pendDef) bodyHtml = '';
+            else if (jumbo) bodyHtml = `<span class="dc-jumbo">${esc(bt)}</span>`;
             else if (mm && mm.src === cardBody && mm.me === me && mm.tidy === tidy) bodyHtml = mm.html;
             else { bodyHtml = richBody(cardBody, me, tidy); if (mk) { if (!DC.richMemo || ++DC.richMemoN > 600) { DC.richMemo = {}; DC.richMemoN = 1; } DC.richMemo[mk] = { src: cardBody, me, tidy, html: bodyHtml }; } }
             // 1.0.343 FOLD (L 2026-11-25 "to the left of the star... shrinks that message to one line"): per-viewer, kept in localStorage.
@@ -4398,9 +4408,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const nf = newestFirst();
             $('.dc-chat') && $('.dc-chat').classList.toggle('newest-first', nf);
             { const bd = $('#dc-console .dc-body'); if (bd) bd.classList.toggle('dc-nb', !nf); }   // #1: phone panel above the chat when newest is at the bottom
-            if (!keys.length && R) { log.innerHTML = '<div style="color:var(--muted);font-size:0.85rem;text-align:center;margin-top:20px">Nothing in ' + esc(R.name || '') + ' · # ' + esc(R.topic) + ' yet. What you send lands in their tab.</div>'; DC.bubbleSig = {}; return; }
+            if (!keys.length && R) { log.innerHTML = '<div style="color:var(--muted);font-size:0.85rem;text-align:center;margin-top:20px">Nothing in ' + esc(R.name || '') + ' · # ' + esc(R.topic) + ' yet. What you send lands in their tab.</div>'; DC.bubbleSig = {}; dcPwSync(); return; }
             if (!keys.length && !R && DC.ownTurns === undefined && !favView) return;   // 1.0.169: turns not loaded yet - keep the skeleton blocks
-            if (!keys.length) { log.innerHTML = '<div style="color:var(--muted);font-size:0.85rem;text-align:center;margin-top:20px">' + (favView ? 'No favorites yet. Tap the star on a reply to keep it here.' : DC.topic ? 'Nothing under # ' + esc(DC.topic) + ' yet. What you send now lands here and in All.' : (DC.guest && ($('#dc-chat-target') || {}).value === 'local') ? 'No turns yet. Say something - the Local assistant answers here.' : 'No turns yet. Say something to Droplet.') + '</div>'; DC.bubbleSig = {}; updateThreadSize(obj); reconcilePending(obj); return; }
+            if (!keys.length) { log.innerHTML = '<div style="color:var(--muted);font-size:0.85rem;text-align:center;margin-top:20px">' + (favView ? 'No favorites yet. Tap the star on a reply to keep it here.' : DC.topic ? 'Nothing under # ' + esc(DC.topic) + ' yet. What you send now lands here and in All.' : (DC.guest && ($('#dc-chat-target') || {}).value === 'local') ? 'No turns yet. Say something - the Local assistant answers here.' : 'No turns yet. Say something to Droplet.') + '</div>'; DC.bubbleSig = {}; dcPwSync(); updateThreadSize(obj); reconcilePending(obj); return; }
             const clean = !!($('#dc-chat-enhance') && $('#dc-chat-enhance').checked);
             const order = nf ? keys.slice().reverse() : keys;
             if (log.firstElementChild && !log.firstElementChild.dataset.k) log.innerHTML = '';   // drop the placeholder
@@ -4418,6 +4428,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 if (el !== want) log.insertBefore(el, want);
                 prev = el;
             }
+            dcPwSync();
             if (R || favView) { DC.unseenLeft = null; latestSolid(); }   // no seen tracking here -> no unread pill aim
             const unseen = (!R && !favView) ? watchSeenChat(log, obj, DC.topic || '') : [];   // SEEN ON SCREEN (2026-11-09)
             // snap to the newest end only when the visible turns or the tab changed - a star toggle, an edit or a
