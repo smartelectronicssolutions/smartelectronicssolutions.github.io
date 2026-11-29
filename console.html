@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.426"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.427"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -637,6 +637,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         /* 1.0.401+ droplet + water word in a pending bubble (replaces "...thinking" as one status line; L 11-29) */
         .dc-pw { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-style: normal; font-size: calc(0.88rem * var(--dc-fs, 1)); color: var(--dc-purple); }
         .dc-pw.sub { margin-top: 6px; font-size: calc(0.78rem * var(--dc-fs, 1)); }
+        .dc-pw .dc-pwd { color: var(--muted); font-style: italic; font-size: calc(0.76rem * var(--dc-fs, 1)); min-width: 0; }   /* 1.0.427 the word's meaning */
         .dc-pw .dc-pw-sub { color: var(--muted); font-size: calc(0.76rem * var(--dc-fs, 1)); }
         html #dc-console.s-term .dc-bub .dc-pw:not(.sub) { display: inline-flex; margin-top: 0; vertical-align: -2px; }
         .dc-drop { width: 16px; height: 16px; flex: none; transform-origin: 50% 80%; animation: dcDrip 1.6s ease-in-out infinite; }
@@ -1861,23 +1862,54 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         }
         // WATER WORDS (1.0.401+): ONE shared interval for every pending bubble; replaces "...thinking" as one status line.
         // Word cycles even under reduced motion (text, not motion); elapsed time is clamped so clock skew never locks on word 0.
-        const DC_PW_WORDS = ['Pooling', 'Rippling', 'Condensing', 'Flowing', 'Trickling', 'Welling', 'Misting', 'Gathering',
-            // 1.0.420 (L: "complex dictionary words, unusual words"):
-            'Percolating', 'Effervescing', 'Coalescing', 'Deliquescing', 'Lucubrating', 'Ruminating', 'Cogitating', 'Excogitating',
-            'Perpending', 'Ratiocinating', 'Pullulating', 'Susurrating', 'Efflorescing', 'Scintillating', 'Transmogrifying', 'Peregrinating',
-            'Prestidigitating', 'Circumambulating', 'Inspissating', 'Sublimating', 'Elucubrating', 'Confabulating', 'Titivating', 'Burgeoning',
-            'Discombobulating', 'Lixiviating', 'Rhapsodizing', 'Mizzling', 'Syncretizing', 'Perambulating'];
+        // 1.0.427 (L: "only real words and to the right of it gives you the definition"): [dictionary word, short meaning]
+        const DC_PW_WORDS = [
+            ['Percolating', 'filtering through slowly; spreading bit by bit'],
+            ['Effervescing', 'giving off bubbles; fizzing with energy'],
+            ['Coalescing', 'coming together into one whole'],
+            ['Deliquescing', 'melting away by soaking up moisture from the air'],
+            ['Welling', 'rising up and spilling over, like a spring'],
+            ['Condensing', 'turning from vapour into drops; making shorter'],
+            ['Lucubrating', 'working hard at something, especially late at night'],
+            ['Ruminating', 'turning a thought over and over'],
+            ['Cogitating', 'thinking hard; pondering'],
+            ['Excogitating', 'thinking something out; devising a plan'],
+            ['Cerebrating', 'using the brain; thinking'],
+            ['Perpending', 'weighing something carefully in the mind'],
+            ['Ratiocinating', 'reasoning step by step, logically'],
+            ['Pullulating', 'teeming; multiplying fast'],
+            ['Susurrating', 'whispering; murmuring softly'],
+            ['Efflorescing', 'bursting into flower'],
+            ['Scintillating', 'sparkling; flashing brilliantly'],
+            ['Transmogrifying', 'changing form in a surprising, almost magical way'],
+            ['Peregrinating', 'travelling from place to place'],
+            ['Prestidigitating', 'doing sleight of hand'],
+            ['Circumambulating', 'walking all the way around something'],
+            ['Inspissating', 'thickening; boiling down'],
+            ['Sublimating', 'going straight from solid to vapour'],
+            ['Confabulating', 'chatting in a friendly way'],
+            ['Titivating', 'making small finishing touches'],
+            ['Burgeoning', 'growing or expanding quickly'],
+            ['Discombobulating', 'confusing; throwing into disorder'],
+            ['Lixiviating', 'washing something out with water (leaching)'],
+            ['Rhapsodizing', 'talking about something with great enthusiasm'],
+            ['Mizzling', 'raining in very fine drops'],
+            ['Syncretizing', 'blending different ideas into one'],
+            ['Perambulating', 'strolling about at leisure']];
         let dcPwTimer = null;
-        const dcPwWord = ts => DC_PW_WORDS[Math.floor(Math.max(0, Date.now() - (+ts || 0)) / 2500) % DC_PW_WORDS.length] + '\u2026';
+        const dcPwIdx = ts => DC_PW_WORDS[Math.floor(Math.max(0, Date.now() - (+ts || 0)) / 2500) % DC_PW_WORDS.length];
+        const dcPwWord = ts => dcPwIdx(ts)[0] + '\u2026';
+        const dcPwSet = el => { const e = dcPwIdx(el.dataset.ts), w = e[0] + '\u2026'; if (el.textContent !== w) el.textContent = w;
+            const d = el.nextElementSibling; if (d && d.classList.contains('dc-pwd') && d.textContent !== e[1]) d.textContent = e[1]; };
         function dcPwTick() {
             const els = document.querySelectorAll('.dc-pwt');
             if (!els.length) { if (dcPwTimer !== null) { clearInterval(dcPwTimer); dcPwTimer = null; } return; }
-            els.forEach(el => { const w = dcPwWord(el.dataset.ts); if (el.textContent !== w) el.textContent = w; });
+            els.forEach(dcPwSet);
         }
         function dcPwSync() {
             const els = document.querySelectorAll('.dc-pwt');
             if (!els.length) { if (dcPwTimer !== null) { clearInterval(dcPwTimer); dcPwTimer = null; } return; }
-            els.forEach(el => { const w = dcPwWord(el.dataset.ts); if (el.textContent !== w) el.textContent = w; });
+            els.forEach(dcPwSet);
             if (dcPwTimer === null) dcPwTimer = setInterval(dcPwTick, 2500);
         }
         function bubbleHtml(t, clean) {
@@ -1941,7 +1973,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const pendDef = pend ? String(cardBody || '').trim().match(/^(?:\u2026|\.{3})\s*thinking(?:\s*\((.+)\))?$/i) : null;
             const pwSub = pend && !pendDef && String(cardBody || '').trim();
             const pwBrain = pendDef && pendDef[1] ? `<span class="dc-pw-sub">(${esc(pendDef[1])})</span>` : '';
-            const pw = pend ? `<div class="dc-pw${pwSub ? ' sub' : ''}"><svg class="dc-drop" viewBox="0 0 16 16" aria-hidden="true"><defs><radialGradient id="dcDropG" cx="38%" cy="58%" r="70%" fx="34%" fy="52%"><stop offset="0" class="g0"/><stop offset=".55" class="g1"/><stop offset="1" class="g2"/></radialGradient></defs><path d="M8 1.5 C8 1.5 3 7 3 10.2 A5 5 0 0 0 13 10.2 C13 7 8 1.5 8 1.5 Z" fill="url(#dcDropG)"/><ellipse class="hl" cx="6.2" cy="9.6" rx="1.1" ry="1.9" transform="rotate(20 6.2 9.6)"/><circle class="hl2" cx="6.9" cy="12.4" r=".45"/></svg><span class="dc-pwt" data-ts="${+t.ts || 0}">${DC_PW_WORDS[0]}\u2026</span>${pwBrain}</div>` : '';   // no newline or indent inside (the bubble is pre-wrap)
+            const pw = pend ? `<div class="dc-pw${pwSub ? ' sub' : ''}"><svg class="dc-drop" viewBox="0 0 16 16" aria-hidden="true"><defs><radialGradient id="dcDropG" cx="38%" cy="58%" r="70%" fx="34%" fy="52%"><stop offset="0" class="g0"/><stop offset=".55" class="g1"/><stop offset="1" class="g2"/></radialGradient></defs><path d="M8 1.5 C8 1.5 3 7 3 10.2 A5 5 0 0 0 13 10.2 C13 7 8 1.5 8 1.5 Z" fill="url(#dcDropG)"/><ellipse class="hl" cx="6.2" cy="9.6" rx="1.1" ry="1.9" transform="rotate(20 6.2 9.6)"/><circle class="hl2" cx="6.9" cy="12.4" r=".45"/></svg><span class="dc-pwt" data-ts="${+t.ts || 0}">${DC_PW_WORDS[0][0]}\u2026</span><span class="dc-pwd">${DC_PW_WORDS[0][1]}</span>${pwBrain}</div>` : '';   // no newline or indent inside (the bubble is pre-wrap)
             const wait = pend ? `<div class="dc-wait" data-k="${esc(t.__k || '')}"></div>` + (t.pic ? `<button type="button" class="dc-btn ghost sm" data-pic-x="${esc(t.__k || '')}" style="margin-top:6px" title="stop drawing">✕ cancel</button>` : '') : '';   // 1.0.289: a picture being drawn can be stopped
             // MESSENGER KIT (2026-10-15): reply quote, attachments, reaction, ✓/✓✓ ticks, big lone emoji, YouTube card
             const qt = t.replyTo && t.replyTo.text ? `<div class="dc-quote" data-jump="${esc(t.replyTo.k || '')}" title="tap to jump to it"><b>↩ ${esc(t.replyTo.who || '')}</b> ${esc(String(t.replyTo.text).slice(0, 140))}</div>` : '';
@@ -4875,7 +4907,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     try { HF.sr && HF.sr.abort(); } catch (_) {} HF.sr = null;
                     try { if (HF.rec && HF.rec.state === 'recording') { HF.rec._drop = true; HF.rec.stop(); } } catch (_) {} HF.rec = null;
                 }
-                function stopAll(msg) { closeMic(); if (HF.releaseMic) HF.releaseMic(); HF.tab = null; unwake(); show('off', ''); if (msg) status(msg); }
+                function stopAll(msg) { closeMic(); if (HF.releaseMic) HF.releaseMic(); try { window.__dcCmp && window.__dcCmp.flagReset && window.__dcCmp.flagReset(); } catch (_) {} HF.tab = null; unwake(); show('off', ''); if (msg) status(msg); }
                 const norm = s => String(s || '').toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim();
                 function heard(text) {
                     const n = norm(text);
@@ -6180,7 +6212,16 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         }
         window.__dcCmpSync = cmpSync;
         // ---- voice: one <audio> + analyser for the mouth, unlocked inside a tap (iOS); Kokoro in the avatar's voice, device voice as fallback ----
+        // 1.0.427 (L: "once it's failed it doesn't work until I've completely closed the app"): on iOS the mic (hands-free) can leave the
+        // AudioContext interrupted/dead, and CMP.audio is bound to it for life (createMediaElementSource) -> every later clip is silent.
+        // Throw both away and build fresh ones on the next tap.
+        function cmpResetAudio() {
+            try { if (CMP.audio) CMP.audio.pause(); } catch (_) {}
+            try { if (CMP.actx && CMP.actx.state !== 'closed') CMP.actx.close().catch(() => {}); } catch (_) {}
+            CMP.actx = null; CMP.analyser = null; CMP.audio = null; CMP.unlocked = false; CMP.needReset = false;
+        }
         function cmpEnsureAudio(fromGesture) {
+            if (fromGesture && (CMP.needReset || (CMP.actx && (CMP.actx.state === 'interrupted' || CMP.actx.state === 'closed')))) cmpResetAudio();
             if (!CMP.audio) { CMP.audio = new Audio(); CMP.audio.preload = 'auto'; CMP.audio.setAttribute('playsinline', ''); }
             if (!CMP.plainAudio) { CMP.plainAudio = new Audio(); CMP.plainAudio.preload = 'auto'; CMP.plainAudio.setAttribute('playsinline', ''); }
             try {
@@ -6232,7 +6273,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (gen !== CMP.gen) return true;
             // If AudioContext stayed suspended (iOS/Chrome background block), createMediaElementSource plays silently;
             // fall back to plainAudio (direct speaker output like Droplet's kokoroSay) + word-timed lip-sync.
-            const usePlain = !!(CMP.actx && CMP.actx.state !== 'running' && CMP.plainAudio);
+            if (CMP.actx && CMP.actx.state !== 'running') CMP.needReset = true;   // 1.0.427: rebuilt on the next tap
+            const usePlain = !!(CMP.plainAudio && (!CMP.audio || (CMP.actx && CMP.actx.state !== 'running')));
             const a = usePlain ? CMP.plainAudio : CMP.audio;
             return new Promise(res => {
                 let settled = false, wTimer = null;
@@ -6247,6 +6289,13 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     feed();
                 }
                 a.play().catch(err => { console.warn('[companion] audio play blocked:', err && err.message); cmpNote('tap the page once so the voice can play', true); done(false); });
+                // 1.0.427: 'running' but silent (iOS after the mic) = the clock never moves -> play this clip on the plain element, rebuild later
+                if (!usePlain && CMP.plainAudio) setTimeout(() => {
+                    if (settled || gen !== CMP.gen || a.currentTime > 0) return;
+                    console.warn('[companion] audio stalled - plain fallback'); CMP.needReset = true;
+                    try { a.pause(); } catch (_) {} a.onended = a.onerror = null; settled = true; CMP.stopCb = null;
+                    cmpPlay(url, gen, text).then(res);
+                }, 2500);
             });
         }
         async function cmpKokoro(text, gen, voice) {   // true = handled; false = use the device voice
@@ -6696,7 +6745,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const ts = $('#dc-chat-target'); if (ts) ts.addEventListener('change', () => cmpSync());
             addEventListener('dc-topic', () => cmpSync()); addEventListener('dc-tabmodels', () => cmpSync());   // 1.0.292 bot tab
         })(0);
-        window.__dcCmp = { state: () => ({ flag: CMP.flag, active: cmpActive(), key: CMP.key, loaded: !!CMP.av, cfg: Object.assign({}, CMP.cfg), acct2d: CMP.acct2d.slice(), acct3d: CMP.acct3d.slice(), front: CMP.front }), say: t => cmpSay(t), stop: () => cmpStopSpeaking(), front: on => cmpSetFront(on), preview: o => { Object.assign(CMP.cfg, o || {}); cmpSync(); } };   // test hooks (preview = change the settings on this page only, saves nothing)
+        window.__dcCmp = { state: () => ({ flag: CMP.flag, active: cmpActive(), key: CMP.key, loaded: !!CMP.av, cfg: Object.assign({}, CMP.cfg), acct2d: CMP.acct2d.slice(), acct3d: CMP.acct3d.slice(), front: CMP.front }), say: t => cmpSay(t), stop: () => cmpStopSpeaking(), flagReset: () => { CMP.needReset = true; }, front: on => cmpSetFront(on), preview: o => { Object.assign(CMP.cfg, o || {}); cmpSync(); } };   // test hooks (preview = change the settings on this page only, saves nothing)
         // ---- OFFLINE OUTBOX (2026-09-19, L) -------------------------------------------
         // Firebase holds writes while the page lives, but a reload or a closed tab drops them.
         // On a phone that is the normal case. So: when the browser says we are offline, the
