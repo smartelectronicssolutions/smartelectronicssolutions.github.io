@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.404"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.405"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -4678,7 +4678,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 // 2026-10-21 (L: "can I just send a message with the image attached with context"): no tag row - the message IS the context
                 if (ta) { ta.dataset.ph = ta.dataset.ph || ta.placeholder; const has = S.att.length > 0;
                     ta.placeholder = has ? 'say what this is and where it goes…' : ta.dataset.ph;
-                    if (has && !ta.value && matchMedia('(pointer: coarse)').matches) setTimeout(() => ta.focus(), 60); }   // phone: photo in -> write the context
+                    if (has && !ta.value && matchMedia('(pointer: coarse)').matches) setTimeout(() => { ta.focus(); if (DC.refit) DC.refit(); }, 350); }   // phone: photo in -> let iOS picker sheet dismiss before popping keyboard (2026-11-29)
             }
             bar.addEventListener('pointerdown', e => e.preventDefault());   // keep the keyboard up
             bar.addEventListener('click', e => { const b = e.target.closest('button[data-x]'); if (!b) return; const x = b.dataset.x;
@@ -4709,7 +4709,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 // ONE INPUT KEPT IN THE PAGE (2026-10-25): a fresh detached <input> per tap can be garbage-collected by iOS Safari
                 // while the camera / photo picker is open, so its change event never fires and the photo silently never arrives.
                 const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.hidden = true; document.body.appendChild(inp);
-                inp.onchange = () => { for (const f of inp.files || []) addFile(f); inp.value = ''; };
+                inp.onchange = () => { for (const f of inp.files || []) addFile(f); inp.value = ''; window.scrollTo(0, 0); if (DC.refit) DC.refit(); };
+                inp.addEventListener('cancel', () => { window.scrollTo(0, 0); if (DC.refit) DC.refit(); });
                 pick.onclick = () => { inp.value = ''; inp.click(); }; }
             // VOICE DROP BOX (2026-10-21, console build-up step 2 - L: "Next"): tap 🎙 = record, tap again = stop; the clip becomes an
             // attachment (audio/mp4 on iOS, audio/webm elsewhere) and rides the message as "[attached voice note ...]" - the daemon
@@ -7501,21 +7502,33 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         }
         // KEYBOARD (2026-10-30, L: "pushes everything up and makes the copy paste buttons unreachable"): iOS keeps the console
         // full height and pans it up under the keyboard. While the keyboard is up, size the console to the part still visible.
+        const NON_TEXT_INPUT = /^(file|checkbox|radio|button|submit|reset|range|color|image|hidden)$/i;
         function fitKeyboard() {
             const c = $('#dc-console'), ta = $('#dc-chat-in'), vv = window.visualViewport; if (!c || !vv) return;
             // 2026-11-17: only while a text field has focus. A finger drag that rubber-bands the page (a swipe on a part that does not
             // scroll) also reports offsetTop > 0 / a shorter height with no keyboard; chasing that moved the console every frame of
             // the spring-back (L: "I keep getting this glitch", "it shakes when I swipe up or down" - header jumping, band at the bottom).
-            const ae = document.activeElement, typing = !!ae && (ae.tagName === 'TEXTAREA' || ae.tagName === 'INPUT' || ae.isContentEditable);
-            const up = c.classList.contains('open') && typing && vv.scale < 1.01 && (vv.height < innerHeight - 80 || vv.offsetTop > 0);
-            c.style.top = up ? vv.offsetTop + 'px' : ''; c.style.bottom = up ? 'auto' : ''; c.style.height = up ? vv.height + 'px' : '';
+            // 2026-11-29 (L: big dark dead chunk below input after picking a photo on iOS): exclude non-text <input> (type="file" etc.)
+            // and ignore a transiently double-shrunk portrait vv.height (<45% of innerHeight) during iOS photo-sheet -> keyboard handoff.
+            const ae = document.activeElement;
+            const typing = !!ae && (ae.tagName === 'TEXTAREA' || ae.isContentEditable || (ae.tagName === 'INPUT' && !NON_TEXT_INPUT.test(ae.type || '')));
+            const crushed = innerHeight > innerWidth && innerHeight >= 600 && vv.height < innerHeight * 0.45;
+            const up = c.classList.contains('open') && typing && vv.scale < 1.01 && !crushed && (vv.height < innerHeight - 80 || vv.offsetTop > 0);
+            if (up) {
+                c.style.top = vv.offsetTop + 'px'; c.style.bottom = 'auto'; c.style.height = vv.height + 'px';
+            } else if (crushed && c.classList.contains('open') && typing && vv.scale < 1.01) {
+                c.style.top = vv.offsetTop > 0 ? vv.offsetTop + 'px' : ''; c.style.bottom = ''; c.style.height = '';
+            } else {
+                c.style.top = ''; c.style.bottom = ''; c.style.height = '';
+            }
             if (ta) ta.style.maxHeight = up ? Math.round(vv.height * 0.5) + 'px' : '';
         }
         if (window.visualViewport) { visualViewport.addEventListener('resize', fitKeyboard); visualViewport.addEventListener('scroll', fitKeyboard); }
         // 2026-11-22 (L: "the blue bar on the bottom prevents me from doing anything, I had to kill the app"): iOS does not always send a
         // visualViewport resize when the keyboard goes away (blur, send, app switch), so the console kept its keyboard height and the
         // locked hub page showed - dead - under it. Re-check on every focus change and window/app event; fitKeyboard clears itself when not typing.
-        const refit = () => { fitKeyboard(); setTimeout(fitKeyboard, 120); setTimeout(fitKeyboard, 450); setTimeout(fitKeyboard, 900); };
+        const refit = () => { fitKeyboard(); setTimeout(fitKeyboard, 120); setTimeout(fitKeyboard, 450); setTimeout(fitKeyboard, 900); setTimeout(fitKeyboard, 1400); };
+        DC.refit = refit;
         document.addEventListener('focusout', refit, true); document.addEventListener('focusin', refit, true);
         ['resize', 'orientationchange', 'pageshow'].forEach(ev => window.addEventListener(ev, refit));
         document.addEventListener('visibilitychange', () => { if (!document.hidden) refit(); });
