@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="version" content="1.1.10">
+  <meta name="version" content="1.1.11">
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>The Campfire</title>
 
@@ -64,7 +64,11 @@
     .cf-msg .cf-del { margin-top: 8px; font-size: .8rem; }
     .cf-setting { display: block; margin: 16px 0 6px; }
     .cf-setting select { display: block; margin-top: 4px; font-size: 16px; }
+    .cf-setting-check { display: flex; align-items: center; gap: 8px; margin: 18px 0 4px; cursor: pointer; font-weight: 500; }
+    .cf-setting-check input { width: 18px; height: 18px; margin: 0; flex: none; }
     .cf-setting-btn { margin-top: 16px; }
+    .cf-lib-btns { display: flex; gap: 6px; }
+    .cf-lib-btns .cf-lib-add { flex: 1; }
     .cf-del.armed { color: var(--danger); border-color: var(--danger); }
 
     #cf-compose, #cf-lib-form { position: fixed; right: 16px; bottom: 16px; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; box-sizing: border-box;
@@ -181,8 +185,13 @@
             <button type="button" class="cf-pill" data-cat="Process">Process</button>
             <button type="button" class="cf-pill" data-cat="App">App</button>
             <button type="button" class="cf-pill" data-cat="Build">Build</button>
+            <button type="button" class="cf-pill" data-cat="Shared">Shared</button>
+            <button type="button" class="cf-pill" id="cf-pill-public" data-cat="Public" hidden>Public</button>
           </div>
-          <button type="button" id="cf-lib-add" class="cf-lib-add">+ Add entry</button>
+          <div class="cf-lib-btns">
+            <button type="button" id="cf-lib-add" class="cf-lib-add">+ Add entry</button>
+            <button type="button" id="cf-lib-refresh" title="Refresh shared journals">↻</button>
+          </div>
         </div>
         <div id="cf-list"></div>
       </div>
@@ -263,7 +272,8 @@
     const STORAGE_HOST = "https://firebasestorage.googleapis.com/v0/b/persinfo-df93f.appspot.com/o/";
     const $ = id => document.getElementById(id);
     let me = null, names = {}, posts = {}, stopFeed = null;
-    let library = {}, stopLib = null, libCat = "All", openLib = "", editLibId = "", libPickMap = {}, libRenderSeq = 0;
+    let library = {}, sharedJournals = {}, publicJournals = {}, sharedLoaded = false, publicLoaded = false, libLoading = false;
+    let stopLib = null, libCat = "All", openLib = "", editLibId = "", libPickMap = {}, libRenderSeq = 0;
     const SETTINGS = "share/campfire/settings";   // retainDays: read by svc-board-watch, which does the deleting
     let folder = "inbox", open = "", replyTo = "", settings = {}, stopSettings = null, inSettings = false;
 
@@ -293,12 +303,113 @@
       return /^[\w\-]{1,120}$/.test(s) ? s : "";
     }
 
-    // read state is per person, per browser: a list of opened keys
+    // read state and Library preferences are per person, per browser
     const readKey = () => `cf_read_${me ? me.uid : ""}`;
+    const pubLibKey = () => `cf_lib_public_${me ? me.uid : ""}`;
+    function showPublicLib() { try { return localStorage.getItem(pubLibKey()) === "1"; } catch (_) { return false; } }
+    function setShowPublicLib(on) {
+      try { localStorage.setItem(pubLibKey(), on ? "1" : "0"); } catch (_) {}
+      syncPublicPill();
+      if (on && !publicLoaded) ensureLibraryJournals();
+      else { updateLibCount(); if (folder === "library") { renderList(); if (openLib && !inSettings) renderLibRead(); } }
+    }
+    function syncPublicPill() {
+      const on = showPublicLib();
+      const pill = $("cf-pill-public");
+      if (pill) pill.hidden = !on;
+      if (!on && libCat === "Public") {
+        libCat = "All";
+        $("cf-lib-pills").querySelectorAll(".cf-pill").forEach(x => x.classList.toggle("on", x.dataset.cat === "All"));
+      }
+    }
     function loadRead() { try { return new Set(JSON.parse(localStorage.getItem(readKey()) || "[]")); } catch (_) { return new Set(); } }
     function markRead(k) {
       const s = loadRead(); s.add(k);
       try { localStorage.setItem(readKey(), JSON.stringify([...s].slice(-500))); } catch (_) { /* private window: unread just stays */ }
+    }
+
+    function mergedLibrary() {
+      const out = {}, seenJids = new Set();
+      Object.entries(library).forEach(([id, item]) => {
+        if (!item || typeof item !== "object") return;
+        const jid = parseJournalId(item.journalId);
+        if (jid) seenJids.add(jid);
+        seenJids.add(id);
+        out[id] = { ...item, __inLib: true, __source: "library" };
+      });
+      Object.entries(sharedJournals).forEach(([id, art]) => {
+        if (!art || typeof art !== "object" || seenJids.has(id)) return;
+        seenJids.add(id);
+        out[id] = {
+          sharedBy: art.sharedBy || "",
+          sharedByName: art.sharedByName || nameOf(art.sharedBy) || "",
+          title: art.title || "(untitled)",
+          category: "Shared",
+          status: "Active",
+          owner: art.sharedByName || nameOf(art.sharedBy) || "Member",
+          summary: art.description || "",
+          journalId: id,
+          tags: tagsOf(art.tags),
+          createdAt: Number(art.createdAt || id) || 0,
+          updatedAt: Number(art.updatedAt || art.sharedAt || art.createdAt || id) || 0,
+          __inLib: false,
+          __source: "shared"
+        };
+      });
+      if (showPublicLib()) {
+        Object.entries(publicJournals).forEach(([id, art]) => {
+          if (!art || typeof art !== "object" || seenJids.has(id)) return;
+          seenJids.add(id);
+          out[id] = {
+            sharedBy: "",
+            sharedByName: "Public",
+            title: art.title || "(untitled)",
+            category: "Public",
+            status: "Active",
+            owner: "Public",
+            summary: art.description || "",
+            journalId: id,
+            tags: tagsOf(art.tags),
+            createdAt: Number(art.createdAt || id) || 0,
+            updatedAt: Number(art.updatedAt || art.createdAt || id) || 0,
+            __inLib: false,
+            __source: "public"
+          };
+        });
+      }
+      return out;
+    }
+
+    function updateLibCount() {
+      const count = Object.keys(mergedLibrary()).length;
+      $("cf-lib-count").textContent = count || "";
+    }
+
+    async function ensureLibraryJournals(force = false) {
+      if (!me) return;
+      const needShared = force || !sharedLoaded;
+      const needPublic = showPublicLib() && (force || !publicLoaded);
+      if (!needShared && !needPublic) return;
+      libLoading = true;
+      if (folder === "library" && !Object.keys(mergedLibrary()).length) renderList();
+      const tasks = [];
+      if (needShared) {
+        tasks.push(get(ref(database, "share/journal")).then(s => { sharedJournals = s.val() || {}; sharedLoaded = true; }).catch(() => {}));
+      }
+      if (needPublic) {
+        tasks.push(get(ref(database, "public/journal")).then(s => { publicJournals = s.val() || {}; publicLoaded = true; }).catch(() => {}));
+      }
+      await Promise.all(tasks);
+      libLoading = false;
+      updateLibCount();
+      if (folder === "library") {
+        renderList();
+        if (openLib && !inSettings) {
+          const all = mergedLibrary();
+          if (all[openLib]) { renderLibRead(); if (initialLib && openLib === initialLib) $("cf-app").classList.add("reading"); }
+          else renderLibEmpty();
+        }
+      }
     }
 
     onAuthStateChanged(auth, async user => {
@@ -306,28 +417,31 @@
       if (stopFeed) { stopFeed(); stopFeed = null; }
       if (stopSettings) { stopSettings(); stopSettings = null; }
       if (stopLib) { stopLib(); stopLib = null; }
+      sharedJournals = {}; publicJournals = {}; sharedLoaded = false; publicLoaded = false;
       if (!user || user.isAnonymous) {              // SES style: no login, off to the login page, then back here
         location.replace("../../reg.html?next=" + encodeURIComponent("/apps/online/onlineboard.html" + location.search + location.hash));
         return;
       }
       $("cf-app").hidden = false;
       $("cf-out").hidden = true;
+      syncPublicPill();
       try { names = (await get(ref(database, "share/directory"))).val() || {}; } catch (_) { names = {}; }
       stopSettings = onValue(ref(database, SETTINGS), snap => { settings = snap.val() || {}; keepNote(); if (inSettings) renderSettings(); else if (folder === "library" && openLib) renderLibRead(); }, () => {});
       stopFeed = onValue(query(ref(database, NODE), limitToLast(100)), snap => { posts = snap.val() || {}; renderList(); if (folder !== "library" && open && !inSettings) renderRead(); },
         err => { if (folder !== "library") $("cf-list").textContent = /permission/i.test(err.message) ? "Your account is waiting for Luis to approve it." : "Could not load the Campfire: " + err.message; });
       stopLib = onValue(ref(database, LIB_NODE), snap => {
         library = snap.val() || {};
-        const count = Object.keys(library).length;
-        $("cf-lib-count").textContent = count || "";
+        updateLibCount();
         if (folder === "library") {
           renderList();
           if (openLib && !inSettings) {
-            if (library[openLib]) { renderLibRead(); if (initialLib && openLib === initialLib) $("cf-app").classList.add("reading"); }
-            else renderLibEmpty();
+            const all = mergedLibrary();
+            if (all[openLib]) { renderLibRead(); if (initialLib && openLib === initialLib) $("cf-app").classList.add("reading"); }
+            else if (sharedLoaded && (!showPublicLib() || publicLoaded)) renderLibEmpty();
           }
         }
       }, err => { if (folder === "library") $("cf-list").textContent = /permission/i.test(err.message) ? "Your account is waiting for Luis to approve it." : "Could not load Library: " + err.message; });
+      if (folder === "library") ensureLibraryJournals();
     });
 
     // Threads, the way Outlook does it: a reply joins its parent through replyTo, and a post with no
@@ -384,8 +498,8 @@
     }
 
     function visibleLib() {
-      const q = $("cf-search").value.trim().toLowerCase();
-      return Object.entries(library).filter(([id, item]) => {
+      const q = $("cf-search").value.trim().toLowerCase(), all = mergedLibrary();
+      return Object.entries(all).filter(([id, item]) => {
         if (!item || typeof item !== "object") return false;
         if (libCat !== "All" && String(item.category || "") !== libCat) return false;
         if (!q) return true;
@@ -425,11 +539,13 @@
       $("cf-unread").textContent = unread || "";
 
       if (folder === "library") {
-        const items = visibleLib();
+        const items = visibleLib(), total = Object.keys(mergedLibrary()).length;
         if (!items.length) {
           const empty = document.createElement("p");
           empty.className = "cf-note";
-          empty.textContent = Object.keys(library).length ? "No Library entries match that filter." : "No Library entries yet. Tap + Add entry to map a process, app, build, or standard.";
+          empty.textContent = libLoading ? "Loading journals…"
+            : total ? "No Library entries match that filter."
+            : "No journals yet. Share a journal in Online Journal or tap + Add entry.";
           list.replaceChildren(empty);
         } else {
           list.replaceChildren(...items.map(([id, item]) => libRow(id, item)));
@@ -457,6 +573,8 @@
     }
 
     async function fetchJournalArticle(jid) {
+      if (sharedJournals[jid]) return { article: sharedJournals[jid], scope: "shared" };
+      if (publicJournals[jid]) return { article: publicJournals[jid], scope: "public" };
       const tries = [
         { path: `share/journal/${jid}`, scope: "shared" },
         { path: `public/journal/${jid}`, scope: "public" },
@@ -484,14 +602,17 @@
         clearTimeout(timer);
         try {
           await remove(ref(database, `${LIB_NODE}/${id}`));
-          if (openLib === id) renderLibEmpty();
+          if (openLib === id) {
+            if (mergedLibrary()[id]) renderLibRead();
+            else renderLibEmpty();
+          }
         } catch (e) { b.textContent = "Remove failed: " + e.message; }
       });
       return b;
     }
 
     async function renderLibRead() {
-      const id = openLib, item = library[id];
+      const id = openLib, item = mergedLibrary()[id];
       if (!item) { renderLibEmpty(); return; }
       const seq = ++libRenderSeq;
       const pane = $("cf-read");
@@ -542,10 +663,14 @@
         catch (_) { prompt("Copy Library link:", url); }
       });
       acts.append(copyBtn);
-      if (canManageLib(item)) {
+      if (item.__inLib && canManageLib(item)) {
         const editBtn = document.createElement("button"); editBtn.type = "button"; editBtn.textContent = "✏️ Edit";
         editBtn.addEventListener("click", () => openLibForm(id));
         acts.append(editBtn, libRemoveButton(id));
+      } else if (!item.__inLib && (canManageLib(item) || item.__source === "public")) {
+        const catBtn = document.createElement("button"); catBtn.type = "button"; catBtn.textContent = "🏷 Categorize";
+        catBtn.addEventListener("click", () => openLibForm(id, item));
+        acts.append(catBtn);
       }
       nodes.push(acts);
 
@@ -686,9 +811,15 @@
         catch (e) { note.textContent = "Could not save: " + e.message; }
       });
       label.append(sel);
+      const pubLabel = document.createElement("label"); pubLabel.className = "cf-setting-check";
+      const pubChk = document.createElement("input"); pubChk.type = "checkbox"; pubChk.id = "cf-show-public"; pubChk.checked = showPublicLib();
+      pubChk.addEventListener("change", () => setShowPublicLib(pubChk.checked));
+      pubLabel.append(pubChk, document.createTextNode("Show Public journals in Library"));
+      const pubNote = document.createElement("div"); pubNote.className = "cf-meta";
+      pubNote.textContent = "Shared Campfire journals always appear in 📚 Library. Turn this on to include public guides too (this device only).";
       const mark = document.createElement("button"); mark.type = "button"; mark.className = "cf-setting-btn"; mark.textContent = "Mark everything as read";
       mark.addEventListener("click", () => { Object.keys(posts).forEach(markRead); renderList(); mark.textContent = "All marked as read"; });
-      pane.replaceChildren(back, h, who, label, note, mark);
+      pane.replaceChildren(back, h, who, label, note, pubLabel, pubNote, mark);
     }
 
     function deleteButton(k, p) {
@@ -767,20 +898,21 @@
       if (selectedId && libPickMap[selectedId]) sel.value = selectedId;
     }
 
-    function openLibForm(id) {
+    function openLibForm(id, seed) {
       $("cf-compose").hidden = true;
       editLibId = id || "";
-      const item = id ? library[id] : null;
+      const item = (id && library[id]) || seed || null;
+      const isExistingLib = Boolean(id && library[id]);
       $("cf-lib-form").reset();
       $("cf-lib-err").textContent = "";
-      $("cf-lib-form-title").textContent = item ? "Edit Library entry" : "Add to Library";
-      $("cf-lib-save").textContent = item ? "Save changes" : "Save to Library";
+      $("cf-lib-form-title").textContent = isExistingLib ? "Edit Library entry" : seed ? "Categorize journal in Library" : "Add to Library";
+      $("cf-lib-save").textContent = isExistingLib ? "Save changes" : "Save to Library";
       if (item) {
         $("cf-lib-jid").value = String(item.journalId || "");
         $("cf-lib-cat").value = LIB_CATS.includes(item.category) ? item.category : "Process";
         $("cf-lib-status").value = ["Active", "Draft", "Retired"].includes(item.status) ? item.status : "Active";
         $("cf-lib-title").value = String(item.title || "");
-        $("cf-lib-owner").value = String(item.owner || "");
+        $("cf-lib-owner").value = String(item.owner || (nameOf(me ? me.uid : "") || ""));
         $("cf-lib-summary").value = String(item.summary || "");
         $("cf-lib-tags").value = tagsOf(item.tags).join(", ");
       } else {
@@ -802,8 +934,9 @@
       $("cf-app").classList.remove("reading");
       renderList();
       if (folder === "library") {
+        ensureLibraryJournals();
         try { history.replaceState(null, "", openLib ? `?tab=library&lib=${encodeURIComponent(openLib)}` : "?tab=library"); } catch (_) {}
-        if (openLib && library[openLib]) renderLibRead(); else renderLibEmpty();
+        if (openLib && mergedLibrary()[openLib]) renderLibRead(); else renderLibEmpty();
       } else {
         try { history.replaceState(null, "", location.pathname); } catch (_) {}
         if (open) renderRead();
@@ -823,6 +956,12 @@
       renderList();
     });
     $("cf-lib-add").addEventListener("click", () => openLibForm(""));
+    $("cf-lib-refresh").addEventListener("click", async () => {
+      const btn = $("cf-lib-refresh");
+      btn.disabled = true; btn.textContent = "…";
+      await ensureLibraryJournals(true);
+      btn.textContent = "↻"; btn.disabled = false;
+    });
     $("cf-lib-close").addEventListener("click", () => { $("cf-lib-form").hidden = true; });
     $("cf-lib-pick").addEventListener("change", () => {
       const jid = $("cf-lib-pick").value, art = libPickMap[jid];
