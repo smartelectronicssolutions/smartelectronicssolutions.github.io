@@ -9,7 +9,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="version" content="1.0.6">
+  <meta name="version" content="1.0.7">
   <title>Music</title>
 
   <link rel="stylesheet" href="../assets/css/online.css" />
@@ -54,6 +54,7 @@
     .np-meta { flex: 1; min-width: 0; }
     .np-t { font-weight: 700; font-size: 1.1rem; overflow-wrap: anywhere; }
     .np-a, .np-al { color: var(--muted); overflow-wrap: anywhere; }
+    .sa { cursor: pointer; text-decoration: underline dotted color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; }
     .np-t.tap, .np-a.tap { cursor: pointer; text-decoration: underline dotted color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; }
     .bar { height: 8px; background: var(--surface2); border-radius: 4px; margin: 14px 0 4px; cursor: pointer; position: relative; }
     .bar > i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--primary); border-radius: 4px; transition: width .5s linear; }
@@ -238,6 +239,13 @@
     }
     setInterval(tick, 500);
 
+    // 1.0.7 (L 11-29): the artist in a song's grey line is its own tap target -> search that artist (row tap still plays/jumps)
+    const subLine = (a, rest) => [a ? `<span class="sa" data-sa="${esc(a)}">${esc(a)}</span>` : "", ...rest.filter(Boolean).map(esc)].filter(Boolean).join(" · ");
+    function saTap(e) {
+      const el = e.target.closest("[data-sa]"); if (!el) return false;
+      e.stopPropagation(); searchFor(el.dataset.sa); return true;
+    }
+
     function renderState() {
       if (!ST) { $("np-t").textContent = "Waiting for se..."; return; }
       const t = ST.track || {}, playing = ST.status === "PLAYING" || ST.status === "TRANSITIONING";
@@ -257,7 +265,7 @@
       $("queue").innerHTML = q.length ? q.map((it, i) => `
         <div class="row ${i === ST.index ? "cur" : ""}">
           <span class="n">${i === ST.index && playing ? '<span class="eq"><b></b><b></b><b></b></span>' : i + 1}</span>
-          <div class="main" data-jump="${i}"><div class="t">${esc(it.t)}</div><div class="s">${esc([it.a, it.al].filter(Boolean).join(" · "))}</div></div>
+          <div class="main" data-jump="${i}"><div class="t">${esc(it.t)}</div><div class="s">${subLine(it.a, [it.al])}</div></div>
           <button data-remove="${i}" title="Remove">✕</button>
         </div>`).join("") + ((ST.queueSize || 0) > q.length ? `<p class="note">+ ${ST.queueSize - q.length} more</p>` : "")
         : `<p class="note">The queue is empty. Tap 🎲 for random songs, search for something, or say "OK Nabu, play ...".</p>`;
@@ -266,6 +274,7 @@
     }
 
     $("queue").addEventListener("click", (e) => {
+      if (saTap(e)) return;
       const j = e.target.closest("[data-jump]"), r = e.target.closest("[data-remove]");
       if (j) cmd({ op: "ctl", action: "jump", value: +j.dataset.jump });
       if (r) cmd({ op: "ctl", action: "remove", value: +r.dataset.remove }, "Removed");
@@ -306,13 +315,14 @@
     const trackRow = (t, i, ctx) => `
       <div class="row">
         <span class="n">${ctx.numbered ? i + 1 : ""}</span>
-        <div class="main" data-play="${i}"><div class="t">${esc(t.t)}</div><div class="s">${esc([t.a, t.al, mmss(t.d)].filter(Boolean).join(" · "))}</div></div>
+        <div class="main" data-play="${i}"><div class="t">${esc(t.t)}</div><div class="s">${subLine(t.a, [t.al, mmss(t.d)])}</div></div>
         <button data-next="${i}" title="Play next">⤵</button>
         <button data-add="${i}" title="Add to queue">＋</button>
       </div>`;
 
     function wireTracks(box, list, playFn) {
       box.onclick = (e) => {
+        if (saTap(e)) return;
         const p = e.target.closest("[data-play]"), n = e.target.closest("[data-next]"), a = e.target.closest("[data-add]");
         const el = p || n || a; if (!el) return;
         const t = list[+(el.dataset.play ?? el.dataset.next ?? el.dataset.add)];
