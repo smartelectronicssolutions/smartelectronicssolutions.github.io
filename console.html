@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.430"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.431"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -4969,21 +4969,28 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 function releaseMic() { try { HF.stream && HF.stream.getTracks().forEach(t => t.stop()); } catch (_) {} try { HF.ctx && HF.ctx.close(); } catch (_) {} HF.stream = HF.ctx = HF.an = null; }
                 HF.releaseMic = releaseMic;
                 HF.idleRelease = () => { clearTimeout(HF.idleT); HF.idleT = setTimeout(() => { if (HF.tab === null) releaseMic(); }, 5 * 60 * 1000); };   // 1.0.423: not in a hands-free tab for 5 min = mic off
+                // 1.0.431 (L: "if I swipe away and go back, it won't just start working again, I have to turn it off and on"): coming back,
+                // iOS may refuse or stall the mic / meter until a tap - that used to end hands-free or hang silently. Now: try on its own,
+                // and if iOS wants a tap, ONE tap anywhere resumes it (hands-free stays on).
+                function armTap() {
+                    show('listen', '👆 tap anywhere to resume hands-free'); status('🎧 tap anywhere to resume hands-free');   // the chip tooltip is invisible on a phone
+                    const go = () => { document.removeEventListener('pointerdown', go, true); HF.tapWait = null; HF.backAt = 0;
+                        if (HF.tab === null) return;
+                        Promise.resolve(HF.ctx && HF.ctx.state !== 'closed' && HF.ctx.resume()).catch(() => {}).finally(() => { if (HF.tab !== null) listen(); }); };
+                    if (HF.tapWait) document.removeEventListener('pointerdown', HF.tapWait, true);
+                    HF.tapWait = go; document.addEventListener('pointerdown', go, true);
+                }
                 async function listenRecord(g) {
                     let stream;
-                    try { stream = await micStream(); }
-                    catch (e) { return stopAll('🎧 microphone: ' + (e.name === 'NotAllowedError' ? 'allow the mic for this site (Safari: aA → Website Settings → Microphone → Allow)' : (e.message || e))); }
+                    const back = HF.backAt && Date.now() - HF.backAt < 20000;
+                    try { stream = await (back ? Promise.race([micStream(), new Promise((_, no) => setTimeout(() => no(Object.assign(new Error('mic waits for a tap'), { name: 'NeedTap' })), 2500))]) : micStream()); }
+                    catch (e) { if (g !== HF.gen) return; if (back || e.name === 'NeedTap') return armTap();
+                        return stopAll('🎧 microphone: ' + (e.name === 'NotAllowedError' ? 'allow the mic for this site (Safari: aA → Website Settings → Microphone → Allow)' : (e.message || e))); }
                     if (g !== HF.gen) return;
                     try { if (HF.ctx && HF.ctx.state !== 'running') await Promise.race([HF.ctx.resume(), new Promise(r => setTimeout(r, 400))]); } catch (_) {}
                     if (g !== HF.gen) return;
-                    if (HF.ctx && HF.ctx.state !== 'running') {           // 1.0.423: iOS - the meter only restarts inside a tap; without it no speech is ever heard
-                        show('listen', '👆 tap anywhere to resume hands-free'); status('🎧 tap anywhere to resume hands-free');   // the chip tooltip is invisible on a phone
-                        const go = () => { document.removeEventListener('pointerdown', go, true); HF.tapWait = null;
-                            if (HF.tab === null || g !== HF.gen) return; Promise.resolve(HF.ctx && HF.ctx.resume()).catch(() => {}).finally(() => { if (g === HF.gen) listen(); }); };
-                        if (HF.tapWait) document.removeEventListener('pointerdown', HF.tapWait, true);
-                        HF.tapWait = go; document.addEventListener('pointerdown', go, true);
-                        return;
-                    }
+                    if (HF.ctx && HF.ctx.state !== 'running') return armTap();   // 1.0.423: iOS - the meter only restarts inside a tap; without it no speech is ever heard
+                    HF.backAt = 0;
                     const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
                     const chunks = []; let timer = null, spoke = false; const t0 = Date.now();
                     let rec; try { rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch (e) { return stopAll('🎧 recorder: ' + (e.message || e)); }
@@ -5074,7 +5081,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     else if (HF.tab !== null && HF.state === 'wait' && Date.now() - HF.waitSince > 15 * 60 * 1000) listen();   // no reply in 15 min: listen again
                 }, 1000);
                 bar.addEventListener('click', () => { if (HF.tab !== null && HF.state === 'listen' && !HF.sr && !HF.rec) listen(); });
-                document.addEventListener('visibilitychange', () => { if (HF.tab === null) return; if (document.hidden) { closeMic(); HF.releaseMic(); show('listen', '🎧 paused (page hidden)'); } else { wake(); if (HF.state !== 'speak' && HF.state !== 'wait') listen(); } });
+                const hfBack = () => { if (HF.tab === null) return; HF.backAt = Date.now(); wake(); if (HF.state !== 'speak' && HF.state !== 'wait') listen(); };
+                document.addEventListener('visibilitychange', () => { if (HF.tab === null) return; if (document.hidden) { closeMic(); HF.releaseMic(); show('listen', '🎧 paused (page hidden)'); } else hfBack(); });
+                window.addEventListener('pageshow', e => { if (e.persisted) hfBack(); });   // 1.0.431: iOS back-forward cache restore fires no visibilitychange
             }
             ta.addEventListener('paste', e => { const fs = [...((e.clipboardData && e.clipboardData.files) || [])]; if (!fs.length) return; e.preventDefault(); fs.forEach(addFile); });
             const chat = $('.dc-chat');
