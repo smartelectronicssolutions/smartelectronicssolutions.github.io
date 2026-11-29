@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.418"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.419"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -1892,8 +1892,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const enh = changed ? `<details class="enh"><summary>✨ see what was sent</summary><div>${esc(t.enhanced)}</div></details>` : '';
             // BETTER WORDS (1.0.367, L 2026-11-26 "Tie better to enhance, if I have that checked, I get the better text showing"): a
             // local-model rewrite of how the message could have been said, under your own bubble, only while ✨ Enhance is ticked.
-            const betterOn = me && t.better && !!($('#dc-chat-enhance') && $('#dc-chat-enhance').checked);
-            const betterBox = betterOn ? `<div class="dc-better" title="how this could have been said - from ✨ Enhance (local model)">✍️ better: ${esc(t.better)}</div>` : '';
+            // sealed tabs (1.0.419, L 11-29 "seal the better text and turn it back on everywhere"): t.better is a blob under the turn's key
+            const betterTxt = t.better ? encPeek(t.better, t.encKey || 'uid') : null;   // null while it opens (redraws) or when it cannot
+            const betterOn = me && betterTxt && !!($('#dc-chat-enhance') && $('#dc-chat-enhance').checked);
+            const betterBox = betterOn ? `<div class="dc-better" title="how this could have been said - from ✨ Enhance (local model)">✍️ better: ${esc(betterTxt)}</div>` : '';
             // All view: show which topic a turn belongs to - tap it = open that tab (L 2026-10-27 "when I click on the #name have it take me to that tab")
             const tp = (!DC.topic && t.topic) ? ` · <a href="#" class="dc-tp" data-topic="${esc(t.topic)}" title="open the # ${esc(t.topic)} tab"># ${esc(t.topic)}</a>` : '';
             // 1 / 2 BUTTONS (2026-09-24, L: "yes"): daemon 0.29 reports a terminal menu as "My terminal is asking: ...
@@ -6867,9 +6869,12 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 if (editTurn) await update(lref, { ...(await encF(raw)), edited: true, editedAt: Date.now(), enhanced: null, enhNote: null, better: null });
                 else await set(lref, { s: 'L', ...(await encF(raw)), ts: Date.now(), target, ...tpc, ...kx.turn });
                 // BETTER WORDS (1.0.367): ✨ Enhance on -> after the send, ask the local model how it could have been said and park it on
-                // the turn. Own login only (members' enhance runs in their daemon), never on a sealed tab (it would store plain text).
-                if (enhOn && !encOn && !kdMember() && target !== 'command') { const said = raw, bref = lref;
-                    computeBetter(said).then(b => { if (b) update(bref, { better: b }).catch(() => {}); }); }
+                // the turn. Own login only (members' enhance runs in their daemon). A sealed tab (1.0.419, L 11-29) seals the better
+                // text with the message's own key, so nothing plain lands next to a sealed turn; if sealing fails it is dropped.
+                if (enhOn && !kdMember() && target !== 'command') { const said = raw, bref = lref, bMode = encMode, bSeal = encOn;
+                    computeBetter(said).then(async b => { if (!b) return;
+                        if (bSeal) { const sec = encSecret(bMode); if (!sec) return; b = await encryptChat(String(b), sec); }
+                        await update(bref, { better: b }); }).catch(() => {}); }
                 if (editTurn) setEditMode('');
                 // AN EDIT SUPERSEDES ITS OLD JOB (2026-09-20, reworked 2026-09-23 once a real
                 // cancel existed). An edit starts a second job, so the first one has to go or you
