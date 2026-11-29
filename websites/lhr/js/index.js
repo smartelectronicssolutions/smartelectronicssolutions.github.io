@@ -57,7 +57,8 @@ modelSelect.addEventListener('change', () => {
       // New schema: { img: "filename.png", repairs: [{name, price}, ...] }
       // Use the stored image filename when present; fall back to model name.
       const imgFile = modelData.img || `${selectedModel}.png`;
-      phoneImage.src = `img/${imgFile}`;
+      // 2026-11-28: device photos live once, in the shared /assets/img/cpr/devices/ (also used by repair.html via cpr.js).
+      phoneImage.src = `../../assets/img/cpr/devices/${imgFile}`;
       phoneImage.alt = selectedModel;
       phoneImage.onerror = () => {
         phoneImage.src = defaultImageSrc;
