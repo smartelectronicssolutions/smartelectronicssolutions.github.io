@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.429"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.430"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -4370,8 +4370,11 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         // checkReplyLanded skips the first paint) joins a queue; the queue only speaks while nothing else is: no reply being read, no device
         // voice, no Companion clip. A Play tapped by hand interrupts as before; the queue picks up again after it. Hidden page = wait.
         DC.autoQ = [];
+        // 1.0.430 (L: "default for auto play is always off ... only on for that session, refresh resets it to off. Same for hands free"):
+        // both live in page memory now, never in storage; the old saved keys are cleared once.
+        DC.autoPlay = false; try { localStorage.removeItem('dc_autoplay'); localStorage.removeItem('dc_hf_tabs'); } catch (_) {}
         function autoPlayOn() { try { if (window.__dcHF && window.__dcHF.tab !== null && window.__dcHF.tab !== undefined) return false;   // 1.0.418: hands-free owns the speaker + mic while it is on (L: "auto talkback from setting interfered")
-            return localStorage.getItem('dc_autoplay') === '1'; } catch (_) { return false; } }
+            return DC.autoPlay === true; } catch (_) { return false; } }
         function audioBusy() {
             if (DC.speakingKey) return true;
             try { if (window.speechSynthesis && (speechSynthesis.speaking || speechSynthesis.pending)) return true; } catch (_) {}
@@ -4890,8 +4893,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 // page plays audio (L 11-29 iPad test, the 1.0.128 Nabu scar) - so Apple devices use the one-prompt recording path from the start.
                 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
                 const HF = window.__dcHF = { tab: null, state: 'off', mode: SR && !IOS ? 'speech' : 'record', srFails: 0, rec: null, sr: null, wl: null, gen: 0, waitSince: 0 };
-                const load = () => { try { return JSON.parse(localStorage.getItem('dc_hf_tabs') || '[]'); } catch (_) { return []; } };
-                const save = a => { try { localStorage.setItem('dc_hf_tabs', JSON.stringify(a)); } catch (_) {} };
+                let hfTabs = [];   // 1.0.430: hands-free tabs live in page memory - a reload turns them all off
+                const load = () => hfTabs.slice();
+                const save = a => { hfTabs = Array.isArray(a) ? a.slice() : []; };
                 HF.isOn = nm => !!nm && load().includes(nm);
                 const bar = document.createElement('div'); bar.className = 'dc-hf'; bar.hidden = true;
                 bar.innerHTML = '<span class="hf-ic">🎧</span><span class="hf-tx"></span><button type="button" class="hf-off" title="turn hands-free off for this tab">Off</button>';
@@ -8482,7 +8486,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 .sort((a, c) => (a[1].ts || 0) - (c[1].ts || 0)).map(([k, t]) => ({ k, text: t.text })); }
         { const ap = $('#dc-autoplay');   // 1.0.334 auto-play replies (this device only)
             if (ap) { ap.checked = autoPlayOn();
-                ap.addEventListener('change', () => { try { localStorage.setItem('dc_autoplay', ap.checked ? '1' : '0'); } catch (_) {}
+                ap.addEventListener('change', () => { DC.autoPlay = !!ap.checked;   // 1.0.430: this page only, reload = off
                     if (ap.checked) { try { const a = DC.ttsAudio || (DC.ttsAudio = new Audio()); a.src = SILENT_MP3; a.play().then(() => { if (!DC.speakingKey) clearNowPlaying(); }).catch(() => {}); } catch (_) {} }   // the tick is a tap: unlock iOS audio now
                     else { DC.autoQ = []; clearTimeout(DC.autoT); }
                     const st = $('#dc-chat-status'); if (st) st.textContent = ap.checked ? '🔊 auto-play on - new replies are read aloud' : 'auto-play off'; }); } }
