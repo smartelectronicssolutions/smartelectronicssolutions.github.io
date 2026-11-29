@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.416"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.417"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -2651,8 +2651,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 // HANDS-FREE (1.0.413): 🎧 on the open tab's chip = this tab listens + reads replies aloud, this device only
                 { const H = window.__dcHF; if (H && H.isOn(nm) && DC.topic !== nm) c.insertAdjacentText('afterbegin', '🎧 ');   // the open tab shows only its bright 🎧 button (L screenshot 11-29: two 🎧 looked doubled)
                     if (H && DC.topic === nm) { const hb = document.createElement('span'); hb.className = 'x'; const hon = H.isOn(nm); hb.textContent = '🎧';
-                        hb.style.opacity = hon ? '1' : '.45'; hb.title = hon ? 'hands-free is ON for this tab - tap to turn it off' : 'hands-free: talk, pause to send, replies read aloud (this tab, this device)';
-                        hb.onclick = e => { e.stopPropagation(); H.toggle(nm, !hon); }; c.appendChild(hb); } }
+                        hb.classList.add('hf-btn'); hb.style.opacity = hon ? '1' : '.45'; hb.title = hon ? (H.tip && H.tip() || 'hands-free is ON for this tab - tap to turn it off') : 'hands-free: talk, pause to send, replies read aloud (this tab, this device)';
+                        hb.onclick = e => { e.stopPropagation(); if (hon && H.state === 'speak' && H.cutIn) return H.cutIn(); H.toggle(nm, !hon); }; c.appendChild(hb); } }
                 // 1.0.241 (L 2026-11-17: "remove the close x from the tab chips"): the ✕ left the chip. Removing a tab now lives in the
                 // ✎ Edit tab box ("Remove tab") with the same guards as before: an empty tab = tap twice, one with messages = the confirm box.
                 bar.appendChild(c); }
@@ -4838,10 +4838,15 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 HF.isOn = nm => !!nm && load().includes(nm);
                 const bar = document.createElement('div'); bar.className = 'dc-hf'; bar.hidden = true;
                 bar.innerHTML = '<span class="hf-ic">🎧</span><span class="hf-tx"></span><button type="button" class="hf-off" title="turn hands-free off for this tab">Off</button>';
-                { const comp = ta.closest('.dc-compose') || ta.parentElement; comp.parentElement.insertBefore(bar, comp); }
-                { const st = document.createElement('style'); st.textContent = '.dc-hf{display:flex;align-items:center;gap:8px;padding:6px 10px;margin:4px 6px;border:1px solid var(--dc-purple,#40e0d0);border-radius:8px;background:color-mix(in srgb,var(--dc-purple,#40e0d0) 12%,transparent);font-size:.9em;cursor:pointer}.dc-hf .hf-tx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dc-hf .hf-off{background:none;border:1px solid var(--border);border-radius:12px;color:inherit;font:inherit;padding:2px 10px;cursor:pointer}.dc-hf.listen .hf-ic{animation:dcHfPulse 1.2s ease-in-out infinite}@keyframes dcHfPulse{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.dc-hf.listen .hf-ic{animation:none}}'; document.head.appendChild(st); }
+                // 1.0.417 (L: "I don't want the big bar across the top ... the mic image green or something would be enough and tooltip hover on PC"):
+                // no banner in the page any more - the state lives on the tab chip's 🎧 (colour) + its tooltip; `bar` stays detached as the state holder.
+                { const st = document.createElement('style'); st.textContent = '.dc-hf{display:flex;align-items:center;gap:8px;padding:6px 10px;margin:4px 6px;border:1px solid var(--dc-purple,#40e0d0);border-radius:8px;background:color-mix(in srgb,var(--dc-purple,#40e0d0) 12%,transparent);font-size:.9em;cursor:pointer}.dc-hf .hf-tx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dc-hf .hf-off{background:none;border:1px solid var(--border);border-radius:12px;color:inherit;font:inherit;padding:2px 10px;cursor:pointer}.dc-topic .hf-btn{border-radius:50%;padding:0 2px;transition:background .2s,box-shadow .2s}body.dc-hf-listen .dc-topic .hf-btn{background:#1f9d55;box-shadow:0 0 0 2px #2ecc71;animation:dcHfPulse 1.4s ease-in-out infinite}body.dc-hf-wait .dc-topic .hf-btn{background:#b7791f;box-shadow:0 0 0 2px #f6ad55}body.dc-hf-speak .dc-topic .hf-btn{background:#2b6cb0;box-shadow:0 0 0 2px #63b3ed}@keyframes dcHfPulse{50%{box-shadow:0 0 0 4px rgba(46,204,113,.35)}}@media (prefers-reduced-motion:reduce){body.dc-hf-listen .dc-topic .hf-btn{animation:none}}'; document.head.appendChild(st); }
                 const tx = bar.querySelector('.hf-tx');
-                const show = (state, msg) => { HF.state = state; bar.hidden = state === 'off'; bar.className = 'dc-hf ' + state; tx.textContent = msg; };
+                const TIP = { listen: 'Hands-free: listening - talk, pause to send. Say "stop" to end. Tap 🎧 to turn off.', wait: 'Hands-free: waiting for the reply. Tap 🎧 to turn off.', speak: 'Hands-free: reading the reply - tap 🎧 to cut in and talk.' };
+                HF.tip = () => (TIP[HF.state] || '') + (HF.msg ? '\n' + HF.msg : '');
+                const show = (state, msg) => { HF.state = state; HF.msg = msg; tx.textContent = msg;
+                    for (const k of ['listen', 'wait', 'speak']) document.body.classList.toggle('dc-hf-' + k, state === k);
+                    document.querySelectorAll('.dc-topic .hf-btn').forEach(b => { b.title = HF.tip(); }); };
                 async function wake() { try { if (navigator.wakeLock && !HF.wl) { HF.wl = await navigator.wakeLock.request('screen'); HF.wl.addEventListener('release', () => { HF.wl = null; }); } } catch (_) {} }
                 function unwake() { try { HF.wl && HF.wl.release(); } catch (_) {} HF.wl = null; }
                 function closeMic() {
@@ -4929,10 +4934,11 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     closeMic();
                     const queue = mine.map(it => it.text).filter(Boolean); const g = HF.gen;
                     const next = () => { if (g !== HF.gen || HF.tab === null) return; const t = queue.shift(); if (t === undefined) return listen();
-                        show('speak', '🔊 reading the reply - tap here to cut in'); if (!speakText(t, 'hf-' + Date.now(), () => setTimeout(next, 300))) next(); };
+                        show('speak', '🔊 reading the reply'); if (!speakText(t, 'hf-' + Date.now(), () => setTimeout(next, 300))) next(); };
                     next();
                     return rest;
                 };
+                HF.cutIn = () => { stopSpeak(); listen(); };
                 bar.onclick = e => { if (e.target.closest('.hf-off')) return;
                     if (HF.state === 'speak' || HF.state === 'wait') { stopSpeak(); listen(); } };
                 bar.querySelector('.hf-off').onclick = e => { e.stopPropagation(); toggle(HF.tab, false); };
@@ -4951,7 +4957,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 setInterval(() => {
                     const want = (!DC.remote && DC.topic && DC.topic !== FAV_TAB && HF.isOn(DC.topic)) ? DC.topic : null;
                     if (want !== HF.tab) { if (HF.tab !== null) { closeMic(); HF.tab = null; unwake(); show('off', ''); }
-                        if (want !== null) { HF.tab = want; wake(); show('listen', '🎧 hands-free · tap here if it does not start listening'); listen(); } }
+                        if (want !== null) { HF.tab = want; wake(); show('listen', 'starting…'); listen(); } }
                     else if (HF.tab !== null && HF.state === 'wait' && Date.now() - HF.waitSince > 15 * 60 * 1000) listen();   // no reply in 15 min: listen again
                 }, 1000);
                 bar.addEventListener('click', () => { if (HF.tab !== null && HF.state === 'listen' && !HF.sr && !HF.rec) listen(); });
