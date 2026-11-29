@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.422"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.423"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -4923,12 +4923,22 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 }
                 function releaseMic() { try { HF.stream && HF.stream.getTracks().forEach(t => t.stop()); } catch (_) {} try { HF.ctx && HF.ctx.close(); } catch (_) {} HF.stream = HF.ctx = HF.an = null; }
                 HF.releaseMic = releaseMic;
+                HF.idleRelease = () => { clearTimeout(HF.idleT); HF.idleT = setTimeout(() => { if (HF.tab === null) releaseMic(); }, 5 * 60 * 1000); };   // 1.0.423: not in a hands-free tab for 5 min = mic off
                 async function listenRecord(g) {
                     let stream;
                     try { stream = await micStream(); }
                     catch (e) { return stopAll('🎧 microphone: ' + (e.name === 'NotAllowedError' ? 'allow the mic for this site (Safari: aA → Website Settings → Microphone → Allow)' : (e.message || e))); }
                     if (g !== HF.gen) return;
-                    try { if (HF.ctx && HF.ctx.state === 'suspended') await HF.ctx.resume(); } catch (_) {}
+                    try { if (HF.ctx && HF.ctx.state !== 'running') await Promise.race([HF.ctx.resume(), new Promise(r => setTimeout(r, 400))]); } catch (_) {}
+                    if (g !== HF.gen) return;
+                    if (HF.ctx && HF.ctx.state !== 'running') {           // 1.0.423: iOS - the meter only restarts inside a tap; without it no speech is ever heard
+                        show('listen', '👆 tap anywhere to resume hands-free'); status('🎧 tap anywhere to resume hands-free');   // the chip tooltip is invisible on a phone
+                        const go = () => { document.removeEventListener('pointerdown', go, true); HF.tapWait = null;
+                            if (HF.tab === null || g !== HF.gen) return; Promise.resolve(HF.ctx && HF.ctx.resume()).catch(() => {}).finally(() => { if (g === HF.gen) listen(); }); };
+                        if (HF.tapWait) document.removeEventListener('pointerdown', HF.tapWait, true);
+                        HF.tapWait = go; document.addEventListener('pointerdown', go, true);
+                        return;
+                    }
                     const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
                     const chunks = []; let timer = null, spoke = false; const t0 = Date.now();
                     let rec; try { rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch (e) { return stopAll('🎧 recorder: ' + (e.message || e)); }
@@ -5005,7 +5015,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 // follow the open tab: leaving a hands-free tab pauses it, coming back resumes (iOS may want a tap on the banner first)
                 setInterval(() => {
                     const want = (!DC.remote && DC.topic && DC.topic !== FAV_TAB && HF.isOn(DC.topic)) ? DC.topic : null;
-                    if (want !== HF.tab) { if (HF.tab !== null) { closeMic(); HF.releaseMic(); HF.tab = null; unwake(); show('off', ''); }
+                    // 1.0.423 (L: "stopped working once I went to another tab and then went back"): leaving the tab only stops the recording -
+                    // the mic stream + level meter stay open, because iOS will not restart a released meter (AudioContext) without a tap.
+                    if (want !== HF.tab) { if (HF.tab !== null) { closeMic(); HF.tab = null; unwake(); show('off', ''); if (want === null) HF.idleRelease(); }
                         if (want !== null) { HF.tab = want; wake(); show('listen', 'starting…'); listen(); } }
                     else if (HF.tab !== null && HF.state === 'wait' && Date.now() - HF.waitSince > 15 * 60 * 1000) listen();   // no reply in 15 min: listen again
                 }, 1000);
