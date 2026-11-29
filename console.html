@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.417"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.418"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -4317,7 +4317,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         // checkReplyLanded skips the first paint) joins a queue; the queue only speaks while nothing else is: no reply being read, no device
         // voice, no Companion clip. A Play tapped by hand interrupts as before; the queue picks up again after it. Hidden page = wait.
         DC.autoQ = [];
-        function autoPlayOn() { try { return localStorage.getItem('dc_autoplay') === '1'; } catch (_) { return false; } }
+        function autoPlayOn() { try { if (window.__dcHF && window.__dcHF.tab !== null && window.__dcHF.tab !== undefined) return false;   // 1.0.418: hands-free owns the speaker + mic while it is on (L: "auto talkback from setting interfered")
+            return localStorage.getItem('dc_autoplay') === '1'; } catch (_) { return false; } }
         function audioBusy() {
             if (DC.speakingKey) return true;
             try { if (window.speechSynthesis && (speechSynthesis.speaking || speechSynthesis.pending)) return true; } catch (_) {}
@@ -4832,7 +4833,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             {
                 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
                 const canRec = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
-                const HF = window.__dcHF = { tab: null, state: 'off', mode: SR ? 'speech' : 'record', srFails: 0, rec: null, sr: null, wl: null, gen: 0, waitSince: 0 };
+                // iPhone / iPad (iPadOS reports as a Mac with touch): Safari's speech recognition asks again on every start and dies once the
+                // page plays audio (L 11-29 iPad test, the 1.0.128 Nabu scar) - so Apple devices use the one-prompt recording path from the start.
+                const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+                const HF = window.__dcHF = { tab: null, state: 'off', mode: SR && !IOS ? 'speech' : 'record', srFails: 0, rec: null, sr: null, wl: null, gen: 0, waitSince: 0 };
                 const load = () => { try { return JSON.parse(localStorage.getItem('dc_hf_tabs') || '[]'); } catch (_) { return []; } };
                 const save = a => { try { localStorage.setItem('dc_hf_tabs', JSON.stringify(a)); } catch (_) {} };
                 HF.isOn = nm => !!nm && load().includes(nm);
@@ -4854,7 +4858,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     try { HF.sr && HF.sr.abort(); } catch (_) {} HF.sr = null;
                     try { if (HF.rec && HF.rec.state === 'recording') { HF.rec._drop = true; HF.rec.stop(); } } catch (_) {} HF.rec = null;
                 }
-                function stopAll(msg) { closeMic(); HF.tab = null; unwake(); show('off', ''); if (msg) status(msg); }
+                function stopAll(msg) { closeMic(); if (HF.releaseMic) HF.releaseMic(); HF.tab = null; unwake(); show('off', ''); if (msg) status(msg); }
                 const norm = s => String(s || '').toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim();
                 function heard(text) {
                     const n = norm(text);
@@ -4897,24 +4901,34 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                         else if (!started && Date.now() - t0 > 3000) { HF.srFails++; if (HF.srFails >= 2 && canRec) { HF.mode = 'record'; status('🎧 phone speech will not start - recording instead, se transcribes'); listen(); } } }, 200);
                     try { sr.start(); } catch (_) { HF.srFails++; if (canRec) HF.mode = 'record'; setTimeout(listen, 300); }
                 }
+                // 1.0.418 (L on the iPad: "it kept asking for allow"): Safari asks again on EVERY getUserMedia, so the mic stream + its level
+                // meter are opened ONCE per hands-free session and reused for every turn; released only on Off / leaving the tab / hidden page.
+                async function micStream() {
+                    if (HF.stream && HF.stream.getAudioTracks().some(t => t.readyState === 'live')) return HF.stream;
+                    HF.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+                    try { HF.ctx = new (window.AudioContext || window.webkitAudioContext)(); HF.an = HF.ctx.createAnalyser(); HF.an.fftSize = 1024; HF.ctx.createMediaStreamSource(HF.stream).connect(HF.an); } catch (_) { HF.an = null; }
+                    return HF.stream;
+                }
+                function releaseMic() { try { HF.stream && HF.stream.getTracks().forEach(t => t.stop()); } catch (_) {} try { HF.ctx && HF.ctx.close(); } catch (_) {} HF.stream = HF.ctx = HF.an = null; }
+                HF.releaseMic = releaseMic;
                 async function listenRecord(g) {
                     let stream;
-                    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
-                    catch (e) { return stopAll('🎧 microphone: ' + (e.name === 'NotAllowedError' ? 'allow the mic for this site' : (e.message || e))); }
-                    if (g !== HF.gen) { stream.getTracks().forEach(t => t.stop()); return; }
+                    try { stream = await micStream(); }
+                    catch (e) { return stopAll('🎧 microphone: ' + (e.name === 'NotAllowedError' ? 'allow the mic for this site (Safari: aA → Website Settings → Microphone → Allow)' : (e.message || e))); }
+                    if (g !== HF.gen) return;
+                    try { if (HF.ctx && HF.ctx.state === 'suspended') await HF.ctx.resume(); } catch (_) {}
                     const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
-                    const chunks = []; let ctx = null, timer = null, spoke = false; const t0 = Date.now();
-                    let rec; try { rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch (e) { stream.getTracks().forEach(t => t.stop()); return stopAll('🎧 recorder: ' + (e.message || e)); }
+                    const chunks = []; let timer = null, spoke = false; const t0 = Date.now();
+                    let rec; try { rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch (e) { return stopAll('🎧 recorder: ' + (e.message || e)); }
                     HF.rec = rec;
                     rec.ondataavailable = ev => { if (ev.data && ev.data.size) chunks.push(ev.data); };
-                    rec.onstop = () => { clearInterval(timer); try { ctx && ctx.close(); } catch (_) {} stream.getTracks().forEach(t => t.stop());
+                    rec.onstop = () => { clearInterval(timer); clearTimeout(timer);
                         if (rec._drop || g !== HF.gen) return;
                         if (!spoke || !chunks.length) return listen();                    // nothing said: keep listening
                         const type = (rec.mimeType || mime || 'audio/webm').split(';')[0], ext = /mp4/.test(type) ? 'm4a' : 'webm', secs = Math.max(1, Math.round((Date.now() - t0) / 1000));
                         send('', new File([new Blob(chunks, { type })], `voice_handsfree_${Date.now()}_${secs}s.${ext}`, { type })); };
-                    try {
-                        ctx = new (window.AudioContext || window.webkitAudioContext)();
-                        const an = ctx.createAnalyser(); an.fftSize = 1024; ctx.createMediaStreamSource(stream).connect(an);
+                    const an = HF.an;
+                    if (an) {
                         const buf = new Float32Array(an.fftSize); let floor = 0.01, quietSince = 0;
                         timer = setInterval(() => {
                             an.getFloatTimeDomainData(buf); let sum = 0; for (const v of buf) sum += v * v; const rms = Math.sqrt(sum / buf.length), el = Date.now() - t0;
@@ -4923,7 +4937,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                             if (loud) { if (!spoke) show('listen', '🎙️ hearing you…'); spoke = true; quietSince = 0; } else if (spoke && !quietSince) quietSince = Date.now();
                             if ((spoke && quietSince && Date.now() - quietSince > 1500) || el > 120000 || (!spoke && el > 30000)) { if (rec.state === 'recording') rec.stop(); }
                         }, 100);
-                    } catch (_) { timer = setTimeout(() => { if (rec.state === 'recording') rec.stop(); }, 15000); }
+                    } else { spoke = true; timer = setTimeout(() => { if (rec.state === 'recording') rec.stop(); }, 15000); }
                     rec.start(250); show('listen', '🎙️ listening (recording - se transcribes)… talk, then pause');
                 }
                 // a reply landed (checkReplyLanded): take the ones in the hands-free tab, read them, then listen again. Returns the rest.
@@ -4947,7 +4961,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     const a = load().filter(x => x !== nm); if (on) a.push(nm); save(a);
                     if (on) {   // this runs inside the tap: unlock the voice element (iOS) before anything talks
                         try { const a0 = DC.ttsAudio || (DC.ttsAudio = new Audio()); if (!a0.src) { a0.src = SILENT_MP3; a0.play().catch(() => {}); } } catch (_) {}
-                        HF.tab = nm; HF.srFails = 0; HF.mode = SR ? 'speech' : 'record'; wake(); stopSpeak(); listen();
+                        HF.tab = nm; HF.srFails = 0; HF.mode = SR && !IOS ? 'speech' : 'record'; wake(); stopSpeak(); listen();
                         status('🎧 hands-free on for # ' + nm + ' - talk, pause to send. Say "stop" to end.');
                     } else if (HF.tab === nm) stopAll('🎧 hands-free off');
                     try { renderTopics(); } catch (_) {}
@@ -4956,12 +4970,12 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 // follow the open tab: leaving a hands-free tab pauses it, coming back resumes (iOS may want a tap on the banner first)
                 setInterval(() => {
                     const want = (!DC.remote && DC.topic && DC.topic !== FAV_TAB && HF.isOn(DC.topic)) ? DC.topic : null;
-                    if (want !== HF.tab) { if (HF.tab !== null) { closeMic(); HF.tab = null; unwake(); show('off', ''); }
+                    if (want !== HF.tab) { if (HF.tab !== null) { closeMic(); HF.releaseMic(); HF.tab = null; unwake(); show('off', ''); }
                         if (want !== null) { HF.tab = want; wake(); show('listen', 'starting…'); listen(); } }
                     else if (HF.tab !== null && HF.state === 'wait' && Date.now() - HF.waitSince > 15 * 60 * 1000) listen();   // no reply in 15 min: listen again
                 }, 1000);
                 bar.addEventListener('click', () => { if (HF.tab !== null && HF.state === 'listen' && !HF.sr && !HF.rec) listen(); });
-                document.addEventListener('visibilitychange', () => { if (HF.tab === null) return; if (document.hidden) { closeMic(); show('listen', '🎧 paused (page hidden)'); } else { wake(); if (HF.state !== 'speak' && HF.state !== 'wait') listen(); } });
+                document.addEventListener('visibilitychange', () => { if (HF.tab === null) return; if (document.hidden) { closeMic(); HF.releaseMic(); show('listen', '🎧 paused (page hidden)'); } else { wake(); if (HF.state !== 'speak' && HF.state !== 'wait') listen(); } });
             }
             ta.addEventListener('paste', e => { const fs = [...((e.clipboardData && e.clipboardData.files) || [])]; if (!fs.length) return; e.preventDefault(); fs.forEach(addFile); });
             const chat = $('.dc-chat');
@@ -6237,7 +6251,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 CMP.seen.add(k);
                 if ((t.topic || '') !== topic || Date.now() - (t.ts || 0) > 5 * 60 * 1000) continue;
                 const mood = (window.__dcMood || {})[k];
-                const speak = () => { if ((DC.topic || '') !== topic) return; const v = encShow(t); if (v && !v.encLocked && v.text) cmpSay(v.text, mood); };
+                const speak = () => { if ((DC.topic || '') !== topic) return; if (window.__dcHF && window.__dcHF.tab === topic) return;   /* 1.0.418: a hands-free tab reads its own replies - no double voice */ const v = encShow(t); if (v && !v.encLocked && v.text) cmpSay(v.text, mood); };
                 if (t.enc === ENC.MARK && encIsBlob(t.text) && !ENC.plain.has(t.text)) encOpenMany([t]).then(speak).catch(() => {});
                 else speak();
             }
