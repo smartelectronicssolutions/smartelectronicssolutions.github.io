@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.427"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.428"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -637,6 +637,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         /* 1.0.401+ droplet + water word in a pending bubble (replaces "...thinking" as one status line; L 11-29) */
         .dc-pw { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-style: normal; font-size: calc(0.88rem * var(--dc-fs, 1)); color: var(--dc-purple); }
         .dc-pw.sub { margin-top: 6px; font-size: calc(0.78rem * var(--dc-fs, 1)); }
+        .dc-uc-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 4px 0 2px; }
+        .dc-uc-tile { border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; min-width: 0; display: flex; flex-direction: column; }
+        .dc-uc-tile span { font-size: 0.7rem; color: var(--muted); } .dc-uc-tile b { font-size: 1.12rem; } .dc-uc-tile small { font-size: 0.64rem; color: var(--muted); overflow-wrap: anywhere; }
+        .dc-uc-more { margin-top: 10px; } .dc-uc-more > summary { cursor: pointer; font-size: 0.82rem; color: var(--muted); padding: 4px 0; }
         .dc-pw .dc-pwd { color: var(--muted); font-style: italic; font-size: calc(0.76rem * var(--dc-fs, 1)); min-width: 0; }   /* 1.0.427 the word's meaning */
         .dc-pw .dc-pw-sub { color: var(--muted); font-size: calc(0.76rem * var(--dc-fs, 1)); }
         html #dc-console.s-term .dc-bub .dc-pw:not(.sub) { display: inline-flex; margin-top: 0; vertical-align: -2px; }
@@ -7085,7 +7089,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         function agoStr(ms){ if(!ms) return ''; let s=Math.max(0,Math.round((Date.now()-ms)/1000)); if(s<60) return s+'s ago'; let m=Math.round(s/60); if(m<60) return m+'m ago'; let h=Math.round(m/60); if(h<24) return h+'h ago'; return Math.round(h/24)+'d ago'; }
         // ADVANCED > USAGE & CONVERSATIONS (2026-11-24, L: log what goes through the daemon - what & how - combined with Conversations).
         // Reads {base}/usage/console (published by kdaemon on every finished run). Account plan quotas are checked directly in Claude/Google.
-        let _ucFilter = null, _ucShowAll = false;
+        let _ucFilter = null, _ucShowAll = false, _ucMoreOpen = false;
         function renderUsageAdv(u) {
             const box = $('#dc-use'); if (!box) return;
             const c = u && u.console ? u.console : null;
@@ -7101,8 +7105,30 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const big = (k, v, sub) => `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:6px 0;border-bottom:1px solid var(--border)"><span style="font-size:0.9rem">${k}</span><span style="text-align:right"><b style="font-size:1.04rem">${v}</b>${sub ? `<div style="font-size:0.7rem;color:var(--muted)">${sub}</div>` : ''}</span></div>`;
             const fbRow = f ? row('Firebase egress', f.perDayGB.toFixed(2) + ' GB/day', f.mtdGB.toFixed(0) + ' GB MTD' + (f.billedNow > 0 ? ' · $' + Math.round(f.billedNow) : '')) : '';
 
+            // 1.0.427 (L: "less of the main things... token usage daily, weekly, monthly as it gathers the data, topics of discussion
+            // and the weights on those"): tokens + topics lead; the run log / engines / models fold under "More detail".
+            const tokHtml = (() => {
+                const dd = u && u.days && typeof u.days === 'object' ? u.days : null; if (!dd) return '';
+                const ny = n => { const d = new Date(); d.setDate(d.getDate() - n); return d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); };
+                const mo = ny(0).slice(0, 7), out = d => ((dd[d] || {}).out || 0);
+                const mtd = Object.keys(dd).filter(d => d.startsWith(mo)).reduce((a, d) => a + out(d), 0);
+                const tdT = (u.today || {}).out || 0, wk = (u.week || {}).out || 0, m30 = (u.last30 || {}).out || 0;
+                const avg7 = Math.round(wk / 7), peak = u.peakDayOut || 0;
+                const tile = (k, v, sub) => `<div class="dc-uc-tile"><span>${k}</span><b>${v}</b><small>${sub}</small></div>`;
+                const d30 = []; for (let i = 29; i >= 0; i--) { const ds = ny(i); d30.push([ds, out(ds), (dd[ds] || {}).msgs || 0]); }
+                const mx = Math.max(1, ...d30.map(x => x[1]));
+                const bars = `<div style="display:flex;align-items:flex-end;gap:2px;height:56px;margin-top:4px">${d30.map(([ds, v, m]) =>
+                    `<div title="${ds}: ${fmtTok(v)} tokens out · ${m} messages" style="flex:1;min-width:0;height:${Math.max(2, Math.round(54 * v / mx))}px;background:var(--accent, #8b2240);opacity:${ds === ny(0) ? 1 : (ds.startsWith(mo) ? .7 : .4)};border-radius:2px 2px 0 0"></div>`).join('')}</div>
+                    <div style="display:flex;justify-content:space-between;font-size:0.62rem;color:var(--muted)"><span>${d30[0][0].slice(5)}</span><span>this month = darker</span><span>today</span></div>`;
+                return `<div class="dc-uc-hd"><span>Tokens (output = the work)</span><span>${u.first_day ? 'since ' + esc(u.first_day) : ''}</span></div>`
+                    + `<div class="dc-uc-tiles">`
+                    + tile('Today', fmtTok(tdT), peak ? Math.round(100 * tdT / peak) + '% of busiest day' : '')
+                    + tile('This week', fmtTok(wk), 'avg ' + fmtTok(avg7) + '/day')
+                    + tile('This month', fmtTok(mtd), '30 days: ' + fmtTok(m30))
+                    + `</div>` + bars;
+            })();
             if (!c) {
-                box.innerHTML = `<div class="meta" style="line-height:1.45;margin-bottom:8px">Daemon console logging is ready — runs will appear here starting with the next console job (grouped by engine, model, tab, kind, and duration).</div>` + fbRow;
+                box.innerHTML = tokHtml + `<div class="meta" style="line-height:1.45;margin-bottom:8px">Daemon console logging is ready — runs will appear here starting with the next console job (grouped by engine, model, tab, kind, and duration).</div>` + fbRow;
                 return;
             }
             const days = c.days || {}, today = new Date(), iso = n => { const d = new Date(today); d.setDate(d.getDate() - n); return d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); };
@@ -7167,18 +7193,20 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             }).join('') + (recent.length > 15 ? `<button title="Show more or fewer entries" type="button" class="dc-uc-pill" data-umore="1" style="margin-top:6px">${_ucShowAll ? 'Show fewer' : 'Show all ' + recent.length + ' runs'}</button>` : '')
               : `<div class="meta">No runs match this filter yet.</div>`;
 
-            box.innerHTML = lead + meter
+            box.innerHTML = tokHtml
+                + `<div class="dc-uc-hd"><span>Topics of discussion · weight (30d)</span><span>tap to filter the log</span></div>` + renderBars(c.byTab30d, 'tab', 8)
+                + `<details class="dc-uc-more"${_ucMoreOpen || _ucFilter ? ' open' : ''}><summary>More detail · runs, engines, models, log</summary>`
+                + lead + meter
                 + big('Today', tdRuns + ' runs', fmtChars(td.outC || 0) + ' out' + (typ ? ' · ' + pctUsual + '% of usual' : ''))
                 + big('Last 7 / 30 days', (l7.runs || 0) + ' / ' + (l30.runs || 0), (all.runs || 0).toLocaleString() + ' total since ' + esc(c.since || '?'))
-                + (c.peakDayRuns ? row('Busiest day', c.peakDayRuns + ' runs', pk) : '')
                 + fbRow
                 + `<div class="dc-uc-hd"><span>Last 14 days (runs/day)</span></div>` + bars14
-                + `<div class="dc-uc-hd"><span>How it ran · Engines (30d)</span><span>tap to filter</span></div>` + renderBars(c.byEngine30d, 'engine', 8)
-                + `<div class="dc-uc-hd"><span>How it ran · Models (30d)</span></div>` + renderBars(c.byModel30d, 'model', 8)
-                + `<div class="dc-uc-hd"><span>What went through · Tabs (30d)</span><span>tap to filter</span></div>` + renderBars(c.byTab30d, 'tab', 10)
-                + `<div class="dc-uc-hd"><span>What went through · Kinds (30d)</span></div>` + renderBars(c.byKind30d, 'kind', 8)
+                + `<div class="dc-uc-hd"><span>Engines (30d)</span><span>tap to filter</span></div>` + renderBars(c.byEngine30d, 'engine', 6)
+                + `<div class="dc-uc-hd"><span>Models (30d)</span></div>` + renderBars(c.byModel30d, 'model', 6)
                 + `<div class="dc-uc-hd"><span>Recent daemon log</span><span>tap a row for detail</span></div>` + pills + runRows
+                + `</details>`
                 + `<div class="meta" style="margin-top:8px">Updated ${c.updatedAt ? agoStr(c.updatedAt) : '?'}. Plan quotas live in Claude / Google account settings.</div>`;
+            { const md = box.querySelector('.dc-uc-more'); if (md) md.ontoggle = () => { _ucMoreOpen = md.open; }; }
 
             box.onclick = e => {
                 const bar = e.target.closest && e.target.closest('.dc-uc-bar');
