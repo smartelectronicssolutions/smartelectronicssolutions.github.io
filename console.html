@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.411"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.414"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -2648,6 +2648,11 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     if (DC.topic === nm && M) { const m = document.createElement('span'); m.className = 'x'; m.textContent = on ? '🔕' : '🔔';
                         m.title = on ? 'muted - tap to get notifications from this tab again' : 'mute notifications from this tab';
                         m.onclick = e => { e.stopPropagation(); M.toggle(mk); }; c.appendChild(m); } }
+                // HANDS-FREE (1.0.413): 🎧 on the open tab's chip = this tab listens + reads replies aloud, this device only
+                { const H = window.__dcHF; if (H && H.isOn(nm)) c.insertAdjacentText('afterbegin', '🎧 ');
+                    if (H && DC.topic === nm) { const hb = document.createElement('span'); hb.className = 'x'; const hon = H.isOn(nm); hb.textContent = '🎧';
+                        hb.style.opacity = hon ? '1' : '.45'; hb.title = hon ? 'hands-free is ON for this tab - tap to turn it off' : 'hands-free: talk, pause to send, replies read aloud (this tab, this device)';
+                        hb.onclick = e => { e.stopPropagation(); H.toggle(nm, !hon); }; c.appendChild(hb); } }
                 // 1.0.241 (L 2026-11-17: "remove the close x from the tab chips"): the ✕ left the chip. Removing a tab now lives in the
                 // ✎ Edit tab box ("Remove tab") with the same guards as before: an empty tab = tap twice, one with messages = the confirm box.
                 bar.appendChild(c); }
@@ -4345,8 +4350,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             DC.doneD = now;
             if (fresh.length) {
                 const its = fresh.sort().map(k => ({ k, t: obj[k] }));
-                if (!its.some(x => x.t.enc === ENC.MARK && encIsBlob(x.t.text))) autoPlayQueue(its.map(x => ({ k: x.k, text: x.t.text })));
-                else encOpenMany(its.map(x => x.t)).then(() => autoPlayQueue(its.map(x => ({ k: x.k, text: (encShow(x.t) || {}).encLocked ? '' : (encShow(x.t) || {}).text })).filter(x => x.text))).catch(() => {});   // enc-all: never read a blob aloud
+                const hfTake = a => { try { return window.__dcHF && window.__dcHF.take ? window.__dcHF.take(a) : a; } catch (_) { return a; } };   // 1.0.413 hands-free reads its own tab's replies first
+                if (!its.some(x => x.t.enc === ENC.MARK && encIsBlob(x.t.text))) autoPlayQueue(hfTake(its.map(x => ({ k: x.k, topic: x.t.topic || '', text: x.t.text }))));
+                else encOpenMany(its.map(x => x.t)).then(() => autoPlayQueue(hfTake(its.map(x => ({ k: x.k, topic: x.t.topic || '', text: (encShow(x.t) || {}).encLocked ? '' : (encShow(x.t) || {}).text })).filter(x => x.text)))).catch(() => {});   // enc-all: never read a blob aloud
             }
             // still thinking = any pending bubble under 30 min old, in any tab (the same test the send button's light uses)
             if (landed) replyBuzz(!Object.values(obj || {}).some(t => t && t.pending && Date.now() - (t.ts || 0) < 30 * 60 * 1000));
@@ -4814,6 +4820,142 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     nabuBtn.classList.add('rec'); nabuBtn.innerHTML = '👂';
                     status('🏠 listening… talk, then pause (or tap 👂)');
                 };
+            }
+            // HANDS-FREE MODE (1.0.413, L 2026-11-29: "Build it: per-tab toggle, phone speech + Kokoro voice, auto-send on silence").
+            // The 🎧 on the open tab's chip turns it on for THAT tab, on THIS device only (localStorage 'dc_hf_tabs', like auto-play: a
+            // hands-free phone must not make the laptop listen). Loop: listen (the phone's own speech recognition) -> ~1.5 s of quiet = send
+            // -> wait for the reply in this tab -> read it aloud (speakText = Kokoro, device voice fallback; the mic is closed while it talks)
+            // -> listen again. Say "stop" / "pause" / "hands free off" to end it, "cancel" to drop what you said. Tap the banner while it
+            // talks = cut it off and listen. iOS: its speech recognition can die after the page plays audio (the 1.0.128 Nabu scar), so when
+            // recognition will not start the loop falls back to RECORDING (level meter, same as 🏠) and sends a voice note that se's
+            // whisper transcribes - slower, needs se. Keeps the screen awake (Wake Lock) while on; a hidden page pauses it.
+            {
+                const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+                const canRec = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+                const HF = window.__dcHF = { tab: null, state: 'off', mode: SR ? 'speech' : 'record', srFails: 0, rec: null, sr: null, wl: null, gen: 0, waitSince: 0 };
+                const load = () => { try { return JSON.parse(localStorage.getItem('dc_hf_tabs') || '[]'); } catch (_) { return []; } };
+                const save = a => { try { localStorage.setItem('dc_hf_tabs', JSON.stringify(a)); } catch (_) {} };
+                HF.isOn = nm => !!nm && load().includes(nm);
+                const bar = document.createElement('div'); bar.className = 'dc-hf'; bar.hidden = true;
+                bar.innerHTML = '<span class="hf-ic">🎧</span><span class="hf-tx"></span><button type="button" class="hf-off" title="turn hands-free off for this tab">Off</button>';
+                { const comp = ta.closest('.dc-compose') || ta.parentElement; comp.parentElement.insertBefore(bar, comp); }
+                { const st = document.createElement('style'); st.textContent = '.dc-hf{display:flex;align-items:center;gap:8px;padding:6px 10px;margin:4px 6px;border:1px solid var(--dc-purple,#40e0d0);border-radius:8px;background:color-mix(in srgb,var(--dc-purple,#40e0d0) 12%,transparent);font-size:.9em;cursor:pointer}.dc-hf .hf-tx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dc-hf .hf-off{background:none;border:1px solid var(--border);border-radius:12px;color:inherit;font:inherit;padding:2px 10px;cursor:pointer}.dc-hf.listen .hf-ic{animation:dcHfPulse 1.2s ease-in-out infinite}@keyframes dcHfPulse{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.dc-hf.listen .hf-ic{animation:none}}'; document.head.appendChild(st); }
+                const tx = bar.querySelector('.hf-tx');
+                const show = (state, msg) => { HF.state = state; bar.hidden = state === 'off'; bar.className = 'dc-hf ' + state; tx.textContent = msg; };
+                async function wake() { try { if (navigator.wakeLock && !HF.wl) { HF.wl = await navigator.wakeLock.request('screen'); HF.wl.addEventListener('release', () => { HF.wl = null; }); } } catch (_) {} }
+                function unwake() { try { HF.wl && HF.wl.release(); } catch (_) {} HF.wl = null; }
+                function closeMic() {
+                    HF.gen++;
+                    try { HF.sr && HF.sr.abort(); } catch (_) {} HF.sr = null;
+                    try { if (HF.rec && HF.rec.state === 'recording') { HF.rec._drop = true; HF.rec.stop(); } } catch (_) {} HF.rec = null;
+                }
+                function stopAll(msg) { closeMic(); HF.tab = null; unwake(); show('off', ''); if (msg) status(msg); }
+                const norm = s => String(s || '').toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim();
+                function heard(text) {
+                    const n = norm(text);
+                    if (!n) return listen();
+                    if (/^(stop|pause|hands free off|handsfree off|stop listening|turn off hands free)$/.test(n)) { toggle(HF.tab, false); status('🎧 hands-free off'); return; }
+                    if (/^(cancel|never mind|nevermind|scratch that)$/.test(n)) { status('🎧 dropped'); return listen(); }
+                    send(String(text).trim());
+                }
+                function send(text, file) {
+                    if (HF.tab === null || DC.topic !== HF.tab) return;
+                    if (file) addFile(file);
+                    ta.value = text || ''; HF.waitSince = Date.now();
+                    show('wait', '⏳ sent' + (text ? ': "' + text.slice(0, 60) + '"' : ' (voice note)') + ' - waiting for the reply…');
+                    try { sendChat(); } catch (e) { status('🎧 send failed: ' + (e.message || e)); listen(); }
+                }
+                function listen() {
+                    if (HF.tab === null || DC.topic !== HF.tab || document.hidden) return;
+                    closeMic(); const g = HF.gen;
+                    if (HF.mode === 'speech' && SR) return listenSpeech(g);
+                    if (canRec) return listenRecord(g);
+                    stopAll('🎧 this browser has no microphone access');
+                }
+                function listenSpeech(g) {
+                    let sr; try { sr = new SR(); } catch (_) { HF.mode = 'record'; return listen(); }
+                    HF.sr = sr; sr.lang = 'en-US'; sr.continuous = true; sr.interimResults = true;
+                    let finalT = '', interim = '', last = 0, started = false, timer = null, done = false;
+                    const finish = () => { if (done || g !== HF.gen) return; done = true; clearInterval(timer); try { sr.stop(); } catch (_) {} heard((finalT + ' ' + interim).trim()); };
+                    sr.onstart = () => { started = true; HF.srFails = 0; show('listen', '🎙️ listening… talk, then pause'); };
+                    sr.onresult = ev => { interim = ''; for (let i = ev.resultIndex; i < ev.results.length; i++) { const r = ev.results[i]; if (r.isFinal) finalT += ' ' + r[0].transcript; else interim += r[0].transcript; }
+                        last = Date.now(); show('listen', '🎙️ ' + (finalT + ' ' + interim).trim()); };
+                    sr.onerror = ev => { if (g !== HF.gen) return;
+                        if (ev.error === 'no-speech' || ev.error === 'aborted') return;
+                        HF.srFails++; if (HF.srFails >= 2 && canRec) { HF.mode = 'record'; status('🎧 phone speech stopped (' + ev.error + ') - recording instead, se transcribes'); } };
+                    sr.onend = () => { if (g !== HF.gen || done) return; clearInterval(timer);
+                        if ((finalT + interim).trim()) return finish();
+                        if (!started) { HF.srFails++; if (HF.srFails >= 2 && canRec) HF.mode = 'record'; }
+                        setTimeout(() => { if (g === HF.gen) listen(); }, started ? 150 : 600); };   // iOS ends a session every so often: just reopen
+                    const t0 = Date.now();
+                    timer = setInterval(() => { if (last && Date.now() - last > 1500) finish();
+                        else if (!started && Date.now() - t0 > 3000) { HF.srFails++; if (HF.srFails >= 2 && canRec) { HF.mode = 'record'; status('🎧 phone speech will not start - recording instead, se transcribes'); listen(); } } }, 200);
+                    try { sr.start(); } catch (_) { HF.srFails++; if (canRec) HF.mode = 'record'; setTimeout(listen, 300); }
+                }
+                async function listenRecord(g) {
+                    let stream;
+                    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+                    catch (e) { return stopAll('🎧 microphone: ' + (e.name === 'NotAllowedError' ? 'allow the mic for this site' : (e.message || e))); }
+                    if (g !== HF.gen) { stream.getTracks().forEach(t => t.stop()); return; }
+                    const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
+                    const chunks = []; let ctx = null, timer = null, spoke = false; const t0 = Date.now();
+                    let rec; try { rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch (e) { stream.getTracks().forEach(t => t.stop()); return stopAll('🎧 recorder: ' + (e.message || e)); }
+                    HF.rec = rec;
+                    rec.ondataavailable = ev => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+                    rec.onstop = () => { clearInterval(timer); try { ctx && ctx.close(); } catch (_) {} stream.getTracks().forEach(t => t.stop());
+                        if (rec._drop || g !== HF.gen) return;
+                        if (!spoke || !chunks.length) return listen();                    // nothing said: keep listening
+                        const type = (rec.mimeType || mime || 'audio/webm').split(';')[0], ext = /mp4/.test(type) ? 'm4a' : 'webm', secs = Math.max(1, Math.round((Date.now() - t0) / 1000));
+                        send('', new File([new Blob(chunks, { type })], `voice_handsfree_${Date.now()}_${secs}s.${ext}`, { type })); };
+                    try {
+                        ctx = new (window.AudioContext || window.webkitAudioContext)();
+                        const an = ctx.createAnalyser(); an.fftSize = 1024; ctx.createMediaStreamSource(stream).connect(an);
+                        const buf = new Float32Array(an.fftSize); let floor = 0.01, quietSince = 0;
+                        timer = setInterval(() => {
+                            an.getFloatTimeDomainData(buf); let sum = 0; for (const v of buf) sum += v * v; const rms = Math.sqrt(sum / buf.length), el = Date.now() - t0;
+                            if (el < 300) { floor = Math.max(floor, rms); return; }
+                            const loud = rms > Math.max(0.02, floor * 2.2);
+                            if (loud) { if (!spoke) show('listen', '🎙️ hearing you…'); spoke = true; quietSince = 0; } else if (spoke && !quietSince) quietSince = Date.now();
+                            if ((spoke && quietSince && Date.now() - quietSince > 1500) || el > 120000 || (!spoke && el > 30000)) { if (rec.state === 'recording') rec.stop(); }
+                        }, 100);
+                    } catch (_) { timer = setTimeout(() => { if (rec.state === 'recording') rec.stop(); }, 15000); }
+                    rec.start(250); show('listen', '🎙️ listening (recording - se transcribes)… talk, then pause');
+                }
+                // a reply landed (checkReplyLanded): take the ones in the hands-free tab, read them, then listen again. Returns the rest.
+                HF.take = items => {
+                    if (HF.tab === null || DC.remote) return items;
+                    const mine = items.filter(it => (it.topic || '') === HF.tab), rest = items.filter(it => (it.topic || '') !== HF.tab);
+                    if (!mine.length) return rest;
+                    closeMic();
+                    const queue = mine.map(it => it.text).filter(Boolean); const g = HF.gen;
+                    const next = () => { if (g !== HF.gen || HF.tab === null) return; const t = queue.shift(); if (t === undefined) return listen();
+                        show('speak', '🔊 reading the reply - tap here to cut in'); if (!speakText(t, 'hf-' + Date.now(), () => setTimeout(next, 300))) next(); };
+                    next();
+                    return rest;
+                };
+                bar.onclick = e => { if (e.target.closest('.hf-off')) return;
+                    if (HF.state === 'speak' || HF.state === 'wait') { stopSpeak(); listen(); } };
+                bar.querySelector('.hf-off').onclick = e => { e.stopPropagation(); toggle(HF.tab, false); };
+                function toggle(nm, on) {
+                    if (!nm) return;
+                    const a = load().filter(x => x !== nm); if (on) a.push(nm); save(a);
+                    if (on) {   // this runs inside the tap: unlock the voice element (iOS) before anything talks
+                        try { const a0 = DC.ttsAudio || (DC.ttsAudio = new Audio()); if (!a0.src) { a0.src = SILENT_MP3; a0.play().catch(() => {}); } } catch (_) {}
+                        HF.tab = nm; HF.srFails = 0; HF.mode = SR ? 'speech' : 'record'; wake(); stopSpeak(); listen();
+                        status('🎧 hands-free on for # ' + nm + ' - talk, pause to send. Say "stop" to end.');
+                    } else if (HF.tab === nm) stopAll('🎧 hands-free off');
+                    try { renderTopics(); } catch (_) {}
+                }
+                HF.toggle = toggle;
+                // follow the open tab: leaving a hands-free tab pauses it, coming back resumes (iOS may want a tap on the banner first)
+                setInterval(() => {
+                    const want = (!DC.remote && DC.topic && DC.topic !== FAV_TAB && HF.isOn(DC.topic)) ? DC.topic : null;
+                    if (want !== HF.tab) { if (HF.tab !== null) { closeMic(); HF.tab = null; unwake(); show('off', ''); }
+                        if (want !== null) { HF.tab = want; wake(); show('listen', '🎧 hands-free · tap here if it does not start listening'); listen(); } }
+                    else if (HF.tab !== null && HF.state === 'wait' && Date.now() - HF.waitSince > 15 * 60 * 1000) listen();   // no reply in 15 min: listen again
+                }, 1000);
+                bar.addEventListener('click', () => { if (HF.tab !== null && HF.state === 'listen' && !HF.sr && !HF.rec) listen(); });
+                document.addEventListener('visibilitychange', () => { if (HF.tab === null) return; if (document.hidden) { closeMic(); show('listen', '🎧 paused (page hidden)'); } else { wake(); if (HF.state !== 'speak' && HF.state !== 'wait') listen(); } });
             }
             ta.addEventListener('paste', e => { const fs = [...((e.clipboardData && e.clipboardData.files) || [])]; if (!fs.length) return; e.preventDefault(); fs.forEach(addFile); });
             const chat = $('.dc-chat');
