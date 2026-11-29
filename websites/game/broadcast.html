@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="version" content="1.0.2">
+    <meta name="version" content="1.0.3">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Broadcast — Game Hub</title>
     <link rel="icon" href="assets/img/mariohead.png">
@@ -706,7 +706,30 @@
 
     // ---- star times / target editor (L 2026-10-15 "can I edit the target time?") ----
     let gtEditing = false;
-    const gtOpen = new Set();                            // star tiles the user has expanded
+    const gtOpen = new Set();                            // star tiles the user has expanded (anchors; row-mates follow)
+    const gtRowCols = grid => getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).filter(v => /^\d/.test(v)).length || 1;
+    const gtRowOf = t => {
+        const grid = t.closest(".tiles");
+        if (!grid) return [t];
+        const all = [...grid.querySelectorAll(":scope > .tile[data-tk]")], i = all.indexOf(t);
+        if (i < 0) return [t];
+        const cols = gtRowCols(grid), start = Math.floor(i / cols) * cols;
+        return all.slice(start, start + cols);
+    };
+    const syncGtRows = () => {
+        $("gt").querySelectorAll(".lv .tiles").forEach(grid => {
+            const all = [...grid.querySelectorAll(":scope > .tile[data-tk]")], cols = gtRowCols(grid);
+            for (let i = 0; i < all.length; i += cols) {
+                const row = all.slice(i, i + cols), open = row.some(el => gtOpen.has(el.dataset.tk));
+                row.forEach(el => {
+                    el.classList.toggle("open", open);
+                    const b = el.querySelector(".tg"); if (b) b.textContent = open ? "▴" : "▾";
+                });
+            }
+        });
+    };
+    if (typeof ResizeObserver === "function") new ResizeObserver(syncGtRows).observe($("gt"));
+    else window.addEventListener("resize", syncGtRows);
     let runClips = [], lastG = null;                     // recordings list (for each run's clip) + the last ghost payload
     function paintGhost(g) {
         lastG = g; ghostOn = !!g.on;
@@ -764,8 +787,13 @@
         // iPad (L 2026-10-16 "tap not working to make card bigger"): Safari snaps a tap on the card's plain area to
         // the nearest button - the ▶ warp button - so the card never saw it (and you got warped). The touch is handled
         // on touchend at its REAL target and the snapped click is cancelled; ▾ is a proper button too.
-        const flip = t => { const k = t.dataset.tk; gtOpen.has(k) ? gtOpen.delete(k) : gtOpen.add(k);
-            t.classList.toggle("open", gtOpen.has(k)); const b = t.querySelector(".tg"); if (b) b.textContent = gtOpen.has(k) ? "▴" : "▾"; };
+        // Expanding a card expands every card beside it in the same visual grid row (L 2026-11-28).
+        const flip = t => {
+            if (t.classList.contains("open")) gtRowOf(t).forEach(el => gtOpen.delete(el.dataset.tk));
+            else gtOpen.add(t.dataset.tk);
+            syncGtRows();
+        };
+        syncGtRows();
         $("gt").querySelectorAll(".tile[data-tk]").forEach(t => {
             let t0 = null;
             t.addEventListener("touchstart", e => { const p = e.touches[0]; t0 = { x: p.clientX, y: p.clientY }; }, { passive: true });
