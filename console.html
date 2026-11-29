@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.414"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.415"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -4861,9 +4861,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 function send(text, file) {
                     if (HF.tab === null || DC.topic !== HF.tab) return;
                     if (file) addFile(file);
-                    ta.value = text || ''; HF.waitSince = Date.now();
+                    ta.value = text || ''; HF.waitSince = Date.now(); DC.hfSendOnce = true;   // the job carries handsfree:true -> the daemon tells the assistant the reply will be heard (short, spoken)
                     show('wait', '⏳ sent' + (text ? ': "' + text.slice(0, 60) + '"' : ' (voice note)') + ' - waiting for the reply…');
-                    try { sendChat(); } catch (e) { status('🎧 send failed: ' + (e.message || e)); listen(); }
+                    try { Promise.resolve(sendChat()).finally(() => { DC.hfSendOnce = false; }); } catch (e) { DC.hfSendOnce = false; status('🎧 send failed: ' + (e.message || e)); listen(); }
                 }
                 function listen() {
                     if (HF.tab === null || DC.topic !== HF.tab || document.hidden) return;
@@ -6917,7 +6917,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 const job = target === 'command'
                     ? { kind: 'command', command: raw, ...(encOn ? { command: (await encF(raw)).text, enc: ENC.MARK, encKey: encMode } : {}), code: ykCode, chat: true, status: 'queued', createdAt: Date.now(), ping: wantPing }
                     : { kind: 'prompt', target: jobTarget, rough: raw, enhanced: prompt, ...(encOn ? { rough: (await encF(raw)).text, enhanced: (await encF(prompt)).text, enc: ENC.MARK, encKey: encMode } : {}), chat: true, status: 'queued', createdAt: Date.now(), ping: wantPing,
-                        enhance: !!(enhOn && kdMember() && !encOn), lturn: lref.key, ...tpc, ...(jobTarget === 'droplet' && (tpc.topic || DC.defaultModel) && !DC.mainSession && jobTabModel(tpc.topic) ? { tabModel: jobTabModel(tpc.topic) } : {}), ...(editTurn ? { edited: true } : {}) };   // kdaemon: enhance server-side + which turn to annotate
+                        enhance: !!(enhOn && kdMember() && !encOn), lturn: lref.key, ...tpc, ...(jobTarget === 'droplet' && (tpc.topic || DC.defaultModel) && !DC.mainSession && jobTabModel(tpc.topic) ? { tabModel: jobTabModel(tpc.topic) } : {}), ...(editTurn ? { edited: true } : {}), ...(DC.hfSendOnce && !editTurn ? { handsfree: true } : {}) };   // kdaemon: enhance server-side + which turn to annotate
                 await set(jref, job);
                 try { await update(lref, { jobId: jref.key }); } catch (_) {}   // lets a later delete blank the job text as well
                 DC.lastJob = jref.key;
