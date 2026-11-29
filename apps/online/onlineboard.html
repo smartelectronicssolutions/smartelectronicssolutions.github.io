@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="version" content="1.1.11">
+  <meta name="version" content="1.1.12">
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>The Campfire</title>
 
@@ -272,19 +272,24 @@
     const STORAGE_HOST = "https://firebasestorage.googleapis.com/v0/b/persinfo-df93f.appspot.com/o/";
     const $ = id => document.getElementById(id);
     let me = null, names = {}, posts = {}, stopFeed = null;
-    let library = {}, sharedJournals = {}, publicJournals = {}, sharedLoaded = false, publicLoaded = false, libLoading = false;
-    let stopLib = null, libCat = "All", openLib = "", editLibId = "", libPickMap = {}, libRenderSeq = 0;
+    let library = {}, sharedJournals = {}, publicJournals = {}, libLoaded = false, sharedLoaded = false, publicLoaded = false, libLoading = false;
+    let stopLib = null, libCat = "All", openLib = "", renderedLibId = "", editLibId = "", libPickMap = {}, libRenderSeq = 0;
     const SETTINGS = "share/campfire/settings";   // retainDays: read by svc-board-watch, which does the deleting
     let folder = "inbox", open = "", replyTo = "", settings = {}, stopSettings = null, inSettings = false;
 
     const urlParams = new URLSearchParams(location.search);
     const initialLib = (urlParams.get("lib") || "").trim();
+    let pendingDeepLink = initialLib;
     if (urlParams.get("tab") === "library" || initialLib) {
       folder = "library";
       openLib = initialLib;
       document.querySelectorAll(".cf-folder").forEach(x => x.classList.toggle("on", x.dataset.folder === "library"));
       $("cf-lib-bar").hidden = false;
       $("cf-search").placeholder = "Search library";
+      if (openLib) {
+        const n = document.createElement("p"); n.className = "cf-note"; n.textContent = "Loading Library entry…";
+        $("cf-read").replaceChildren(n);
+      }
     }
 
     const nameOf = uid => (names[uid] && names[uid].name) || "";
@@ -385,6 +390,35 @@
       $("cf-lib-count").textContent = count || "";
     }
 
+    const allLibLoaded = () => libLoaded && sharedLoaded && (!showPublicLib() || publicLoaded);
+    function resolveLibKey(target, all) {
+      if (!target) return "";
+      if (all[target]) return target;
+      const norm = parseJournalId(target);
+      if (!norm) return "";
+      const hit = Object.entries(all).find(([, it]) => it && parseJournalId(it.journalId) === norm);
+      return hit ? hit[0] : "";
+    }
+    function syncOpenLib(forceRead = false) {
+      if (folder !== "library" || inSettings) return;
+      if (!openLib) { renderLibEmpty(); return; }
+      const all = mergedLibrary(), resolved = resolveLibKey(openLib, all);
+      if (resolved) {
+        if (resolved !== openLib) openLib = resolved;
+        renderList();
+        const activeRow = $("cf-list").querySelector(".cf-row.on");
+        if (activeRow && activeRow.scrollIntoView) activeRow.scrollIntoView({ block: "nearest" });
+        if (forceRead || renderedLibId !== openLib) renderLibRead();
+        if (pendingDeepLink) {
+          pendingDeepLink = "";
+          $("cf-app").classList.add("reading");
+        }
+      } else if (allLibLoaded()) {
+        pendingDeepLink = "";
+        renderLibEmpty();
+      }
+    }
+
     async function ensureLibraryJournals(force = false) {
       if (!me) return;
       const needShared = force || !sharedLoaded;
@@ -394,21 +428,17 @@
       if (folder === "library" && !Object.keys(mergedLibrary()).length) renderList();
       const tasks = [];
       if (needShared) {
-        tasks.push(get(ref(database, "share/journal")).then(s => { sharedJournals = s.val() || {}; sharedLoaded = true; }).catch(() => {}));
+        tasks.push(get(ref(database, "share/journal")).then(s => { sharedJournals = s.val() || {}; sharedLoaded = true; }).catch(() => { sharedLoaded = true; }));
       }
       if (needPublic) {
-        tasks.push(get(ref(database, "public/journal")).then(s => { publicJournals = s.val() || {}; publicLoaded = true; }).catch(() => {}));
+        tasks.push(get(ref(database, "public/journal")).then(s => { publicJournals = s.val() || {}; publicLoaded = true; }).catch(() => { publicLoaded = true; }));
       }
       await Promise.all(tasks);
       libLoading = false;
       updateLibCount();
       if (folder === "library") {
         renderList();
-        if (openLib && !inSettings) {
-          const all = mergedLibrary();
-          if (all[openLib]) { renderLibRead(); if (initialLib && openLib === initialLib) $("cf-app").classList.add("reading"); }
-          else renderLibEmpty();
-        }
+        syncOpenLib();
       }
     }
 
@@ -417,7 +447,8 @@
       if (stopFeed) { stopFeed(); stopFeed = null; }
       if (stopSettings) { stopSettings(); stopSettings = null; }
       if (stopLib) { stopLib(); stopLib = null; }
-      sharedJournals = {}; publicJournals = {}; sharedLoaded = false; publicLoaded = false;
+      library = {}; sharedJournals = {}; publicJournals = {};
+      libLoaded = false; sharedLoaded = false; publicLoaded = false; renderedLibId = "";
       if (!user || user.isAnonymous) {              // SES style: no login, off to the login page, then back here
         location.replace("../../reg.html?next=" + encodeURIComponent("/apps/online/onlineboard.html" + location.search + location.hash));
         return;
@@ -426,21 +457,18 @@
       $("cf-out").hidden = true;
       syncPublicPill();
       try { names = (await get(ref(database, "share/directory"))).val() || {}; } catch (_) { names = {}; }
-      stopSettings = onValue(ref(database, SETTINGS), snap => { settings = snap.val() || {}; keepNote(); if (inSettings) renderSettings(); else if (folder === "library" && openLib) renderLibRead(); }, () => {});
+      stopSettings = onValue(ref(database, SETTINGS), snap => { settings = snap.val() || {}; keepNote(); if (inSettings) renderSettings(); else if (folder === "library" && openLib && resolveLibKey(openLib, mergedLibrary())) renderLibRead(); }, () => {});
       stopFeed = onValue(query(ref(database, NODE), limitToLast(100)), snap => { posts = snap.val() || {}; renderList(); if (folder !== "library" && open && !inSettings) renderRead(); },
         err => { if (folder !== "library") $("cf-list").textContent = /permission/i.test(err.message) ? "Your account is waiting for Luis to approve it." : "Could not load the Campfire: " + err.message; });
       stopLib = onValue(ref(database, LIB_NODE), snap => {
         library = snap.val() || {};
+        libLoaded = true;
         updateLibCount();
         if (folder === "library") {
           renderList();
-          if (openLib && !inSettings) {
-            const all = mergedLibrary();
-            if (all[openLib]) { renderLibRead(); if (initialLib && openLib === initialLib) $("cf-app").classList.add("reading"); }
-            else if (sharedLoaded && (!showPublicLib() || publicLoaded)) renderLibEmpty();
-          }
+          syncOpenLib();
         }
-      }, err => { if (folder === "library") $("cf-list").textContent = /permission/i.test(err.message) ? "Your account is waiting for Luis to approve it." : "Could not load Library: " + err.message; });
+      }, err => { libLoaded = true; if (folder === "library") $("cf-list").textContent = /permission/i.test(err.message) ? "Your account is waiting for Luis to approve it." : "Could not load Library: " + err.message; });
       if (folder === "library") ensureLibraryJournals();
     });
 
@@ -525,7 +553,7 @@
       snip.textContent = String(item.summary || (item.journalId ? `Journal #${item.journalId}` : "")).replace(/\s+/g, " ").slice(0, 100);
       b.append(top, title, snip);
       b.addEventListener("click", () => {
-        inSettings = false; openLib = id;
+        inSettings = false; openLib = id; pendingDeepLink = "";
         try { history.replaceState(null, "", `?tab=library&lib=${encodeURIComponent(id)}`); } catch (_) {}
         renderList(); renderLibRead(); $("cf-app").classList.add("reading");
       });
@@ -565,6 +593,7 @@
 
     function renderLibEmpty() {
       openLib = "";
+      renderedLibId = "";
       const n = document.createElement("p");
       n.className = "cf-note";
       n.textContent = "Pick an entry from the Library to read it, or add one for the group to reference before building.";
@@ -613,7 +642,8 @@
 
     async function renderLibRead() {
       const id = openLib, item = mergedLibrary()[id];
-      if (!item) { renderLibEmpty(); return; }
+      if (!item) { if (allLibLoaded()) renderLibEmpty(); return; }
+      renderedLibId = id;
       const seq = ++libRenderSeq;
       const pane = $("cf-read");
       const back = document.createElement("button");
