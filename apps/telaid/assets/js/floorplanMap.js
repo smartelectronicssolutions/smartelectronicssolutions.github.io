@@ -12,7 +12,7 @@ import { auth, HUBS, hubLabel, esc, fmtFt, feet, clean, loadJob, sensorRows, pat
   sensorMarkOf, photoPrefix, uploadSensorPhoto, uploadHubPhoto, deletePhoto, watchJob, tablesFor, zoneOf, idfOf, loadFloorPlan, saveFloorPlan, loadExtraPlans, loadExtraPlanImg, resizeImage, saveHubPos, gridRef, saveSiteTables, saveSiteOptions, saveSiteSwitches,
   isSensorsList, uploadPhoto, imagesDir, storage, storageRef, uploadBytes, getDownloadURL } from "./telaid-data.js?v=20261013a";
 import { openPhotoViewer } from "../../../assets/js/photoviewer.js?v=20261003a";
-import { mountCanvasView } from "../../../assets/js/canvasview.js?v=20261003b";
+import { mountCanvasView } from "../../../assets/js/canvasview.js?v=20261130a";
 
 const CSS = `.rmap .app-shell { max-width: 1100px; margin: auto; padding: 12px; display: grid; gap: 12px; }
 .rmap .card { background: var(--cardBackground); border: 1px solid var(--borderColor); border-radius: 12px; padding: 12px; box-shadow: var(--cardShadow); }
@@ -1248,7 +1248,7 @@ export function mountRadarMap(root, opts = {}) {
     $("zout").addEventListener("click", () => cvw.zoomAt(cv.width / 2, cv.height / 2, 1 / 1.6));
     // FULLSCREEN toggle (L 2026-11-18): class on the map box + the browser fullscreen API where it exists; leaving either way undoes both
     const mw = root.querySelector(".mapwrap");
-    const setFs = on => { mw.classList.toggle("rm-fs", on); document.body.classList.toggle("rm-fs-on", on); $("zfs").innerHTML = on ? "&#x2715;" : "&#x26F6;";
+    const setFs = on => { mw.classList.toggle("rm-fs", on); document.body.classList.toggle("rm-fs-on", on); cvw.setOneFingerPan?.(on);   // full screen: one finger pans (L 2026-11-30) $("zfs").innerHTML = on ? "&#x2715;" : "&#x26F6;";
       $("zfs").title = on ? "Exit full screen" : "Full screen"; setTimeout(() => fit(true), 60); };
     $("zfs").addEventListener("click", () => { const on = !mw.classList.contains("rm-fs"); setFs(on);
       try { if (on && mw.requestFullscreen && !document.fullscreenElement) mw.requestFullscreen().catch(() => {}); else if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {}); } catch (_) {} });

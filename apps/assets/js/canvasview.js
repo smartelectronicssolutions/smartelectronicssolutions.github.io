@@ -87,6 +87,10 @@ export function mountCanvasView(cv, opts) {
 
   // ---- input ----
   cv.style.touchAction = "pan-y";
+  // ONE-FINGER PAN, opt-in (L 2026-11-30 "when I go to full screen ... use one finger to move the map"): off by default so
+  // one finger keeps scrolling the page; a page turns it on only where the page cannot scroll (the floor plan's full screen).
+  let ofp = false;
+  const setOneFingerPan = on => { ofp = !!on; cv.style.touchAction = ofp ? "none" : "pan-y"; };
   // a press-and-hold must never turn into the phone's text selection / callout over the map (L 2026-10-03: "when I press
   // and hold I'll sometimes highlight the map window") - no selection on the canvas or its box, no long-press menu
   for (const el of [cv, cv.parentElement]) if (el) { el.style.userSelect = "none"; el.style.webkitUserSelect = "none"; el.style.webkitTouchCallout = "none"; }
@@ -95,7 +99,7 @@ export function mountCanvasView(cv, opts) {
   const buzz = () => { if (navigator.vibrate) try { navigator.vibrate(15); } catch (_) {} };
   cv.addEventListener("wheel", e => { if (!e.shiftKey && !e.ctrlKey) return; e.preventDefault(); const [x, y] = toC(e); zoomAt(x, y, Math.exp(-(e.deltaY || e.deltaX) * 0.0015)); }, { passive: false });
   cv.addEventListener("touchstart", e => { if (e.touches.length >= 2) e.preventDefault(); }, { passive: false });
-  cv.addEventListener("touchmove", e => { if (e.touches.length >= 2 || mov) e.preventDefault(); }, { passive: false });
+  cv.addEventListener("touchmove", e => { if (e.touches.length >= 2 || mov || ofp) e.preventDefault(); }, { passive: false });
   cv.addEventListener("mousedown", e => { if (e.button === 1) e.preventDefault(); }); cv.addEventListener("auxclick", e => { if (e.button === 1) e.preventDefault(); });
   cv.addEventListener("pointerdown", e => {
     try { cv.setPointerCapture(e.pointerId); } catch (_) {} ptr.set(e.pointerId, toC(e)); moved = false;
@@ -125,7 +129,7 @@ export function mountCanvasView(cv, opts) {
       if (mov.kind === "pan") { view.ox += dx; view.oy += dy; } else o.onDrag?.(mov.target, dx / view.s, (o.flipY ? -dy : dy) / view.s);
       drag = p; requestDraw(); return; }
     if (!moved && far) { moved = true; clearTimeout(press); press = null; }
-    if (e.pointerType === "touch") { drag = p; return; }   // one finger without a hold: the browser scrolls the page, the map stays put
+    if (e.pointerType === "touch" && !ofp) { drag = p; return; }   // one finger without a hold: the browser scrolls the page, the map stays put (ofp: it pans, below)
     if (!moved) return; if (o.panNeedsShift && !e.shiftKey) return;   // panNeedsShift (the budget galaxy): a plain mouse drag does nothing - Shift (or the middle button) pans
     view.ox += dx; view.oy += dy; drag = p; requestDraw();   // a mouse drag pans
   });
@@ -148,6 +152,6 @@ export function mountCanvasView(cv, opts) {
   ro?.observe(cv);
 
   return { view, base, get world() { return W; }, get fitted() { return fitted; }, get moving() { return ptr.size > 0; }, get held() { return mov; },
-    fit, draw, requestDraw, zoomAt, centerOn, reset, toC, P, unP, syncSliders,
+    fit, draw, requestDraw, zoomAt, centerOn, reset, toC, P, unP, syncSliders, setOneFingerPan,
     destroy() { ro?.disconnect(); removeEventListener("resize", onResize); removeEventListener("pointerup", slClear); removeEventListener("pointercancel", slClear); } };
 }
