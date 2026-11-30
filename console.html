@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.438"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.439"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -3049,21 +3049,38 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         }
         const TTS_URL = 'https://api.luissolutions.us/tts';
         const SILENT_MP3 = 'data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4LjI5LjEwMAAAAAAAAAAAAAAA//tQxAADB8AhSmxhIIEVCSiJrDCQBTcu3UrAIwUdkRgQbFAZC1CQEwTJ9mjRvBA4UOLD8nKVOWfh+UlK3z/177OXrfOdKl7pyn3Xf//WreyTRUoAWgBgkOAGbZHBgG1OF6zM82DWbZaUmMBptgQhGjsyYqc9ae9XFz280948NMBWInljyzsNRFLPWdnZGWrddDsjK1unuSrVN9jJsK8KuQtQCtMBjCEtImISdNKJOopIpBFpNSMbIHCSRpRR5iakjTiyzLhchUUBwCgyKiweBv/7UsQbg8isVNoMPMjAAAA0gAAABEVFGmgqK////9bP/6XCykxBTUUzLjEwMKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
+        // iOS Safari 16.4+: keep audioSession on 'ambient' by default so switching to or tapping the Console mixes with
+        // background video/music instead of pausing it. Only switch to 'playback' / 'play-and-record' while voice/mic/Companion runs.
+        function dcAudioSession(mode) {
+            try { if (navigator.audioSession && navigator.audioSession.type !== mode) navigator.audioSession.type = mode; } catch (_) {}
+        }
+        function dcRestoreAmbient() {
+            try {
+                if (DC.speakingKey) return;
+                if (window.__dcHF && window.__dcHF.tab !== null && window.__dcHF.tab !== undefined) return;
+                if (typeof CMP !== 'undefined' && typeof cmpActive === 'function' && cmpActive() && CMP.cfg.voiceOn !== false) return;
+            } catch (_) {}
+            dcAudioSession('ambient');
+        }
+        dcAudioSession('ambient');
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) dcRestoreAmbient(); });
         // 1.0.130 (2026-11-06, L: "Droplet has a play bar in my notifications"): the reused voice <audio> kept its last
         // clip loaded after reading, so iOS left a "Droplet" Now Playing card in Notification Center / lock screen.
         // Unload the element + clear the media session whenever reading finishes or is stopped (the element itself is
         // kept, so the iOS tap-unlock still holds for the next read).
         function clearNowPlaying() {
             DC.pbBusy = false; try { dcPbSync(); } catch (_) {}   // 1.0.345: Stop -> Play when reading ends
-            const a = DC.ttsAudio; if (!a) return;
-            try { a.pause(); a.removeAttribute('src'); a.load(); } catch (_) {}
+            const a = DC.ttsAudio;
+            if (a) { try { a.pause(); a.removeAttribute('src'); a.load(); } catch (_) {} }
             try { if (navigator.mediaSession) { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } } catch (_) {}
+            dcRestoreAmbient();
         }
         function ttsEngine() { try { return localStorage.getItem('dc_tts_engine') || 'kokoro'; } catch (_) { return 'kokoro'; } }
         DC.ttsGen = 0;
         async function kokoroSay(chunks, key, onDone, fallback, voice = 'am_michael') {
             const gen = ++DC.ttsGen; DC.speakingKey = key;
             // iOS only lets audio start inside a tap: unlock ONE element now (still in the tap) and reuse it for every clip
+            if (!(window.__dcHF && window.__dcHF.tab !== null && window.__dcHF.tab !== undefined)) dcAudioSession('playback');
             const a = DC.ttsAudio || (DC.ttsAudio = new Audio());
             try { a.src = SILENT_MP3; a.play().catch(() => {}); } catch (_) {}
             // a few sentences per request: fewer round trips, still starts fast (the service caps a call at 600 chars)
@@ -4362,8 +4379,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 });
             } catch (_) { }
         };
-        // unlock audio on the first tap anywhere (iOS needs a user gesture before any sound)
-        document.addEventListener('pointerdown', () => { try { const C = window.AudioContext || window.webkitAudioContext; if (C && !DC.buzzCtx) DC.buzzCtx = new C(); if (DC.buzzCtx && DC.buzzCtx.state === 'suspended') DC.buzzCtx.resume(); } catch (_) { } }, { once: true, passive: true });
+        // unlock chime AudioContext on first tap (only if sounds aren't muted, and stay in 'ambient' so iOS background video keeps playing)
+        document.addEventListener('pointerdown', () => { try { if (localStorage.getItem('dc-buzz') === 'off') return; dcRestoreAmbient(); const C = window.AudioContext || window.webkitAudioContext; if (C && !DC.buzzCtx) DC.buzzCtx = new C(); if (DC.buzzCtx && DC.buzzCtx.state === 'suspended') DC.buzzCtx.resume(); } catch (_) { } }, { once: true, passive: true });
         // AUTO-PLAY REPLIES (1.0.334, L 2026-11-24: "a checkbox option in settings ... auto play, as long as nothing else is playing,
         // maybe queue if something else is playing. Default is unchecked"). localStorage 'dc_autoplay' = '1', this device only on purpose
         // (not a PREF_KEY: a ticked phone must not make the work laptop start talking). Every reply that lands (any tab, never history -
@@ -4915,7 +4932,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     try { HF.sr && HF.sr.abort(); } catch (_) {} HF.sr = null;
                     try { if (HF.rec && HF.rec.state === 'recording') { HF.rec._drop = true; HF.rec.stop(); } } catch (_) {} HF.rec = null;
                 }
-                function stopAll(msg) { closeMic(); if (HF.tapWait) { document.removeEventListener('pointerdown', HF.tapWait, true); HF.tapWait = null; } clearTimeout(HF.muteT); HF.muteUntil = 0; if (HF.releaseMic) HF.releaseMic(); try { window.__dcCmp && window.__dcCmp.flagReset && window.__dcCmp.flagReset(); } catch (_) {} HF.tab = null; unwake(); show('off', ''); if (msg) status(msg); }
+                function stopAll(msg) { closeMic(); if (HF.tapWait) { document.removeEventListener('pointerdown', HF.tapWait, true); HF.tapWait = null; } clearTimeout(HF.muteT); HF.muteUntil = 0; if (HF.releaseMic) HF.releaseMic(); try { window.__dcCmp && window.__dcCmp.flagReset && window.__dcCmp.flagReset(); } catch (_) {} HF.tab = null; unwake(); dcRestoreAmbient(); show('off', ''); if (msg) status(msg); }
                 const norm = s => String(s || '').toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim();
                 // 1.0.432 (L: "left it on and it got a lot of misreads from my silence ... after 30 min auto turn off ... say silence for x
                 // amount of time and it mutes the mic"): whisper's stock words for silence are dropped; "mute / quiet / silence for N
@@ -5161,7 +5178,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 }, 1000);
                 bar.addEventListener('click', () => { if (HF.tab !== null && HF.state === 'listen' && !HF.sr && !HF.rec) listen(); });
                 const hfBack = () => { if (HF.tab === null) return; HF.backAt = Date.now(); wake(); if (HF.state !== 'speak' && HF.state !== 'wait') listen(); };
-                document.addEventListener('visibilitychange', () => { if (HF.tab === null) return; if (document.hidden) { closeMic(); HF.releaseMic(); show('listen', '🎧 paused (page hidden)'); } else hfBack(); });
+                document.addEventListener('visibilitychange', () => { if (HF.tab === null) return; if (document.hidden) { closeMic(); HF.releaseMic(); dcAudioSession('ambient'); show('listen', '🎧 paused (page hidden)'); } else { setPlayRec(); hfBack(); } });
                 window.addEventListener('pageshow', e => { if (e.persisted) hfBack(); });   // 1.0.431: iOS back-forward cache restore fires no visibilitychange
             }
             ta.addEventListener('paste', e => { const fs = [...((e.clipboardData && e.clipboardData.files) || [])]; if (!fs.length) return; e.preventDefault(); fs.forEach(addFile); });
@@ -6254,6 +6271,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (CMP.av) { try { CMP.av.destroy(); } catch (_) {} CMP.av = null; }
             CMP.key = null; const p = $('#dc-av'); if (p) p.hidden = true;
             const fb = $('#dc-av-front'); if (fb) fb.hidden = true;
+            dcRestoreAmbient();
         }
         async function cmpLoad(key) {
             const pane = $('#dc-av'); if (!pane) return;
@@ -6323,7 +6341,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             CMP.actx = null; CMP.analyser = null; CMP.audio = null; CMP.unlocked = false; CMP.needReset = false;
         }
         function cmpEnsureAudio(fromGesture) {
-            if (fromGesture || cmpActive()) { try { if (navigator.audioSession && navigator.audioSession.type !== 'play-and-record') navigator.audioSession.type = 'play-and-record'; } catch (_) {} }
+            if (cmpActive()) dcAudioSession('play-and-record');
             if (fromGesture && (CMP.needReset || (CMP.actx && (CMP.actx.state === 'interrupted' || CMP.actx.state === 'closed')))) cmpResetAudio();
             if (!CMP.audio) { CMP.audio = new Audio(); CMP.audio.preload = 'auto'; CMP.audio.setAttribute('playsinline', ''); }
             if (!CMP.plainAudio) { CMP.plainAudio = new Audio(); CMP.plainAudio.preload = 'auto'; CMP.plainAudio.setAttribute('playsinline', ''); }
@@ -6342,7 +6360,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 }
             }
         }
-        ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => cmpEnsureAudio(true), { passive: true }));
+        // Only unlock Companion audio when Companion is actually active with voice enabled — otherwise every tap on Main/other tabs
+        // switched iOS audioSession to 'play-and-record' and played SILENT_MP3, stopping background iOS video/music audio.
+        ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { if (cmpActive() && CMP.cfg.voiceOn !== false) cmpEnsureAudio(true); }, { passive: true }));
         function cmpStopSpeaking() {
             CMP.gen++;
             for (const a of [CMP.audio, CMP.plainAudio]) { if (a) { try { a.pause(); } catch (_) {} } }
