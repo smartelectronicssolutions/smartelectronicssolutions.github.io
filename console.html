@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.440"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.441"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -1602,7 +1602,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             onValue(ref(database, `${DC.base}/autocorrect`), s => { DC.autocorrect = s.val() || {}; });   // {own: word->fix, learned: word->{to,n}, never: word->n} for the live autocorrect
             onValue(ref(database, `${DC.base}/memoryIndex`), s => { DC.memory = s.val() || []; });
             onValue(ref(database, `${DC.base}/meta`), s => renderMeta(s.val() || {}));
-            onValue(ref(database, '.info/connected'), s => { DC.fbConnected = s.val() === true; if (DC.fbConnected) setTimeout(outboxFlush, 600); });
+            onValue(ref(database, '.info/connected'), s => { DC.fbConnected = s.val() === true; if (DC.fbConnected) { DC.wakeGraceUntil = Date.now() + 5000; setTimeout(outboxFlush, 600); } });
             onValue(ref(database, `${DC.base}/browserBusy`), s => { DC.browserBusy = s.val() || null; paintBrowserBusy(); });   // 1.0.331 browser-busy chip
             if (!DC._bbTimer) DC._bbTimer = setInterval(paintBrowserBusy, 5000);   // drops the fast blink 30 s after the last mark
             onValue(ref(database, `${DC.base}/waiting`), s => { DC.waiting = s.val() || {}; paintNow(); });   // "waiting on you" (ops\droplet-console\waiting.py)
@@ -1643,6 +1643,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     if (document.hidden || !DC.base || DC.remote) return;
                     if (Date.now() - (DC.lastWake || 0) < 1500) return;   // visibility + focus + pageshow fire together: one re-read
                     DC.lastWake = Date.now();
+                    DC.wakeGraceUntil = Date.now() + 5000;   // give Firebase a moment to deliver a fresh meta beat before declaring daemon offline
+                    clearTimeout(DC._wakeMetaT);
+                    DC._wakeMetaT = setTimeout(() => { if (!document.hidden && DC.lastMeta) { const on = !!(DC.lastMeta.daemonBeat && (Date.now() - DC.lastMeta.daemonBeat < 60000)); if (on !== DC.daemonOn) renderMeta(DC.lastMeta); } }, 5500);
                     get(query(ref(database, `${DC.base}/chat/turns`), limitToLast(120)))
                         .then(s => { DC.ownTurns = dcWithPins(s.val() || {}); scheduleChatRender(); }).catch(() => scheduleChatRender());
                 };
@@ -2204,6 +2207,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const bar0 = $('#dc-topics'); if (bar0) bar0.classList.remove('open');
             DC.topic = n || '';
             try { localStorage.setItem('dc_topic', DC.topic); } catch (_) {}
+            if (window.__dcCmpSync) { try { window.__dcCmpSync(); } catch (_) {} }   // drop/swap avatar BEFORE clearing #dc-chat-log so it cannot flash under the new tab
             if (wasCarry) {
                 if (DC.topic !== FAV_TAB) {
                     const ex = draftGet(DC.topic);
@@ -2233,6 +2237,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             }
             saveTabSpot(); exitRemote(true);
             DC.remote = r; DC.bubbleSig = {};
+            if (window.__dcCmpSync) { try { window.__dcCmpSync(); } catch (_) {} }
             // VIEW-ONLY (L 2026-09-27: "he sees it as an uneditable tab... the talking stays in the other panel"): the box locks
             { const ta = $('#dc-chat-in'); if (ta) { DC._draftMute = true; ta.value = ''; DC._draftMute = false; ta.disabled = true; ta.dataset.ph = ta.placeholder; ta.placeholder = `👀 ${r.name || 'their'} · # ${r.topic} - view only. Talk to ${r.name || 'them'} in 👥`; }
               const sb = $('#dc-chat-send'); if (sb) sb.disabled = true; $('.dc-chat') && $('.dc-chat').classList.add('viewonly'); }
@@ -2250,6 +2255,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             { const ta = $('#dc-chat-in'); if (ta) { ta.disabled = false; if (ta.dataset.ph) ta.placeholder = ta.dataset.ph; }
               const sb = $('#dc-chat-send'); if (sb) sb.disabled = false; $('.dc-chat') && $('.dc-chat').classList.remove('viewonly'); }
             if (!skipRestore && DC.topic !== FAV_TAB) draftApplyToBox(draftGet(DC.topic || ''));
+            if (!skipRestore && window.__dcCmpSync) { try { window.__dcCmpSync(); } catch (_) {} }
         }
         window.__dcEnterRemote = r => { if (typeof openDropletConsole === 'function') { try { openDropletConsole(); } catch (_) {} } enterRemote(r); };
         window.__dcExitRemote = () => { exitRemote(); renderChat(DC.ownTurns || {}); };
@@ -6230,7 +6236,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         }
         const cmpWantKey = c => c.avatarStyle === '3d' ? '3d:' + (CMP_KEY_RE.test(c.avatar3d || '') ? c.avatar3d : 'default') : (CMP_KEY_RE.test(c.avatar || '') ? c.avatar : CMP_DEFAULT);
         const cmpTarget = () => effTarget();   // 1.0.292: the picker, or 'local' while the open tab is a bot tab
-        const cmpActive = () => !!(CMP.flag && DC.uid && !DC.remote && cmpTarget() === 'local' && CMP.cfg.avatarOn !== false);
+        // Do not flash the companion avatar on non-bot tabs during automatic daemon-offline fallback (DC.autoLocal)
+        // or before the first meta snapshot settles a restored unpicked 'local' target (L 2026-11-30).
+        const cmpActive = () => !!(CMP.flag && DC.uid && !DC.remote && cmpTarget() === 'local' && CMP.cfg.avatarOn !== false
+            && (botTabOn(DC.topic) || DC.guest || (!DC.autoLocal && (DC.userPickedTarget || DC.lastMeta))));
         const cmpFb = () => import('./assets/js/firebase-init.js?v=20261011b');
         function cmpNote(t, warn, ms) {
             const n = $('#dc-av-note'); if (!n) return; n.textContent = t || ''; n.classList.toggle('warn', !!warn);
@@ -8747,7 +8756,12 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             });
         } }
         { const ts = $('#dc-chat-target'); if (ts) ts.addEventListener('change', e => { if (e.isTrusted) { DC.userPickedTarget = true; DC.autoLocal = false; } syncTarget(); }); }
-        setInterval(() => { if (DC.lastMeta) { const on = !!(DC.lastMeta.daemonBeat && (Date.now() - DC.lastMeta.daemonBeat < 60000)); if (on !== DC.daemonOn) renderMeta(DC.lastMeta); } }, 30000);
+        setInterval(() => {
+            if (!DC.lastMeta || document.hidden) return;
+            const on = !!(DC.lastMeta.daemonBeat && (Date.now() - DC.lastMeta.daemonBeat < 60000));
+            if (!on && (DC.fbConnected === false || Date.now() < (DC.wakeGraceUntil || 0))) return;
+            if (on !== DC.daemonOn) renderMeta(DC.lastMeta);
+        }, 30000);
         // the title dropdown: full names on desktop, short on a phone (the bar is one row there)
         // droplet has no emoji here on purpose: when it is the selected target the real mark is
         // painted into the control as a background, and "💧 Droplet Console" next to the badge
