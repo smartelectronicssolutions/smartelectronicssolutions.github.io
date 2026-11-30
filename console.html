@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.433"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.434"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -4941,7 +4941,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 HF.muteFor = muteFor;
                 function heard(text) {
                     const n = norm(text);
-                    if (!n) return listen();
+                    if (!n || n.length < 2) return listen();                     // drop empty + 1-letter whisper noise ("I", "a")
                     if (HF_GHOST.test(n)) return listen();                       // 1.0.432: what whisper "hears" in a silent room
                     const mms = muteAsk(text); if (mms) return muteFor(mms);
                     if (/^(stop|pause|hands free off|handsfree off|stop listening|turn off hands free)$/.test(n)) { toggle(HF.tab, false); status('🎧 hands-free off'); return; }
@@ -5029,12 +5029,18 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                         toText(g, new Blob(chunks, { type }), type, secs, ext); };
                     const an = HF.an;
                     if (an) {
-                        const buf = new Float32Array(an.fftSize); let floor = 0.01, quietSince = 0;
+                        const buf = new Float32Array(an.fftSize); let floor = 0.01, quietSince = 0, loudMs = 0, calN = 0;
                         timer = setInterval(() => {
                             an.getFloatTimeDomainData(buf); let sum = 0; for (const v of buf) sum += v * v; const rms = Math.sqrt(sum / buf.length), el = Date.now() - t0;
-                            if (el < 300) { floor = Math.max(floor, rms); return; }
-                            const loud = rms > Math.max(0.02, floor * 2.2);
-                            if (loud) { if (!spoke) show('listen', '🎙️ hearing you…'); spoke = true; quietSince = 0; } else if (spoke && !quietSince) quietSince = Date.now();
+                            if (el < 350) { floor = calN++ ? (floor * 0.7 + rms * 0.3) : rms; return; }
+                            const thr = Math.max(0.022, Math.min(0.12, floor * 2.2)), loud = rms > thr;
+                            if (!spoke) {
+                                if (loud) { loudMs += 100; if (loudMs >= 300) { spoke = true; quietSince = 0; show('listen', '🎙️ hearing you…'); } }
+                                else { loudMs = 0; floor = floor * 0.92 + rms * 0.08; }   // rolling room noise floor while idle
+                            } else {
+                                if (loud) quietSince = 0;
+                                else { if (!quietSince) quietSince = Date.now(); if (rms < floor * 1.4) floor = floor * 0.97 + rms * 0.03; }
+                            }
                             if ((spoke && quietSince && Date.now() - quietSince > 1500) || el > 120000 || (!spoke && el > 30000)) { if (rec.state === 'recording') rec.stop(); }
                         }, 100);
                     } else { spoke = true; timer = setTimeout(() => { if (rec.state === 'recording') rec.stop(); }, 15000); }
@@ -5057,6 +5063,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     if (text === null) return send('', new File([blob], `voice_handsfree_${Date.now()}_${secs}s.${ext}`, { type }));   // fallback: voice note
                     blob = null;
                     if (!text || /^\[?(blank_audio|silence|no speech)\]?$/i.test(text)) return listen();
+                    const tn = norm(text);
+                    if (!tn || tn.length < 2 || HF_GHOST.test(tn)) return listen();   // drop whisper noise/ghosts before touching the input box
                     ta.value = text; try { ta.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) {}
                     HF.waitSince = Date.now(); show('wait', '✍️ "' + text.slice(0, 60) + '" - sending in 1 s…');
                     setTimeout(() => { if (g !== HF.gen || HF.tab === null || DC.topic !== HF.tab) return; heard(text); }, 1000);
@@ -6097,7 +6105,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             await set(pendRef, { s: 'D', who: DC.botWho || 'Bot', text: `…thinking (${brainLabel})`, ts: Date.now(), pending: true, local: true, brainAI: 'local', ...tpc });   // her name on the bubble when she has one
             $('#dc-chat-status').textContent = brain === 'local' ? ('🦙 local: ' + MODEL + '…') : ('🧠 ' + brainLabel + '…');
             const topic = tpc.topic || '';
-            const hist = Object.entries(DC.chatTurns || {}).map(([k, t]) => [k, encShow(t)]).filter(([k, t]) => t && !t.pending && !t.encLocked && t.text && (t.topic || '') === topic).sort((a, b) => (a[1].ts || 0) - (b[1].ts || 0)).slice(-12)
+            const rawHist = Object.entries(DC.chatTurns || {}).filter(([k, t]) => t && !t.pending && t.text && (t.topic || '') === topic).sort((a, b) => (a[1].ts || 0) - (b[1].ts || 0)).slice(-14);
+            try { await encOpenMany(rawHist.map(([, t]) => t)); } catch (_) {}   // open sealed turns before building bot history
+            const hist = rawHist.map(([k, t]) => [k, encShow(t)]).filter(([k, t]) => t && !t.encLocked && t.text).slice(-12)
                 .map(([k, t]) => ({ role: t.s === 'L' ? 'user' : 'assistant', content: String(t.enhanced || t.text).slice(0, 4000) }));
             if (hist.length && hist[hist.length - 1].role === 'user') hist.pop();   // the turn we just wrote - re-added below as the prompt
             let reply = '';
@@ -6319,12 +6329,12 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             // If AudioContext stayed suspended (iOS/Chrome background block), createMediaElementSource plays silently;
             // fall back to plainAudio (direct speaker output like Droplet's kokoroSay) + word-timed lip-sync.
             if (CMP.actx && CMP.actx.state !== 'running') CMP.needReset = true;   // 1.0.427: rebuilt on the next tap
-            const usePlain = !!(CMP.plainAudio && (!CMP.audio || (CMP.actx && CMP.actx.state !== 'running')));
+            const usePlain = !!(CMP.plainAudio && (CMP.needReset || !CMP.audio || (CMP.actx && CMP.actx.state !== 'running')));
             const a = usePlain ? CMP.plainAudio : CMP.audio;
             return new Promise(res => {
-                let settled = false, wTimer = null;
+                let settled = false, wTimer = null, stallT = null;
                 const stopWords = () => { clearTimeout(wTimer); if (usePlain && CMP.av) { try { CMP.av.endWords(); } catch (_) {} } };
-                const done = ok => { if (settled) return; settled = true; stopWords(); a.onended = a.onerror = null; CMP.stopCb = null; res(ok); };
+                const done = ok => { if (settled) return; settled = true; clearTimeout(stallT); stopWords(); a.onended = a.onerror = null; CMP.stopCb = null; res(ok); };
                 a.onended = () => done(true); a.onerror = () => done(false); CMP.stopCb = () => done(true);
                 a.src = url;
                 if (usePlain && text && CMP.av) {
@@ -6335,7 +6345,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 }
                 a.play().catch(err => { console.warn('[companion] audio play blocked:', err && err.message); cmpNote('tap the page once so the voice can play', true); done(false); });
                 // 1.0.427: 'running' but silent (iOS after the mic) = the clock never moves -> play this clip on the plain element, rebuild later
-                if (!usePlain && CMP.plainAudio) setTimeout(() => {
+                if (!usePlain && CMP.plainAudio) stallT = setTimeout(() => {
                     if (settled || gen !== CMP.gen || a.currentTime > 0) return;
                     console.warn('[companion] audio stalled - plain fallback'); CMP.needReset = true;
                     try { a.pause(); } catch (_) {} a.onended = a.onerror = null; settled = true; CMP.stopCb = null;
