@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.437"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.438"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -4950,10 +4950,11 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     HF.lastReal = Date.now();
                     send(String(text).trim());
                 }
+                const setPlayRec = () => { try { if (navigator.audioSession && navigator.audioSession.type !== 'play-and-record') navigator.audioSession.type = 'play-and-record'; } catch (_) {} };
                 function send(text, file) {
                     if (HF.tab === null || DC.topic !== HF.tab) return;
                     if (file) addFile(file);
-                    ta.value = text || ''; HF.waitSince = Date.now(); DC.hfSendOnce = true;   // the job carries handsfree:true -> the daemon tells the assistant the reply will be heard (short, spoken)
+                    ta.dataset.hfVoice = '1'; ta.value = text || ''; HF.waitSince = Date.now(); DC.hfSendOnce = true;   // the job carries handsfree:true -> the daemon tells the assistant the reply will be heard (short, spoken)
                     show('wait', '⏳ sent' + (text ? ': "' + text.slice(0, 60) + '"' : ' (voice note)') + ' - waiting for the reply…');
                     try { Promise.resolve(sendChat()).finally(() => { DC.hfSendOnce = false; }); } catch (e) { DC.hfSendOnce = false; status('🎧 send failed: ' + (e.message || e)); listen(); }
                 }
@@ -5005,6 +5006,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     } catch (_) { HF.ctx = HF.an = null; }
                 }
                 async function micStream() {
+                    setPlayRec();
                     if (HF.stream && HF.stream.getAudioTracks().some(t => t.readyState === 'live')) {
                         if (!HF.ctx || HF.ctx.state === 'closed') attachMeter(HF.stream);
                         return HF.stream;
@@ -5033,6 +5035,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     show('tap', '👆 tap anywhere to resume hands-free'); status('🎧 mic paused by iOS - tap anywhere to resume');
                     const go = () => { document.removeEventListener('pointerdown', go, true); HF.tapWait = null; HF.backAt = 0;
                         if (HF.tab === null) return;
+                        setPlayRec();
                         if (HF.stream && HF.stream.getAudioTracks().some(t => t.readyState === 'live') && (!HF.ctx || HF.ctx.state !== 'running')) attachMeter(HF.stream);
                         Promise.resolve(HF.ctx && HF.ctx.state !== 'closed' && HF.ctx.resume()).catch(() => {}).finally(() => { if (HF.tab !== null) listen(); }); };
                     if (HF.tapWait) document.removeEventListener('pointerdown', HF.tapWait, true);
@@ -5104,7 +5107,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     if (!text || /^\[?(blank_audio|silence|no speech)\]?$/i.test(text)) return listen();
                     const tn = norm(text);
                     if (hfNoise(tn)) return listen();   // drop whisper noise, ghosts, and repeated-letter hiss before touching the input box
-                    ta.value = text; try { ta.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) {}
+                    ta.dataset.hfVoice = '1'; ta.value = text; try { ta.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) {}
                     HF.waitSince = Date.now(); show('wait', '✍️ "' + text.slice(0, 60) + '" - sending in 1 s…');
                     setTimeout(() => { if (g !== HF.gen || HF.tab === null || DC.topic !== HF.tab) return; heard(text); }, 1000);
                 }
@@ -5137,6 +5140,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     if (!nm) return;
                     const a = load().filter(x => x !== nm); if (on) a.push(nm); save(a);
                     if (on) {   // this runs inside the tap: unlock the voice element (iOS) before anything talks
+                        setPlayRec();
                         try { const a0 = DC.ttsAudio || (DC.ttsAudio = new Audio()); if (!a0.src) { a0.src = SILENT_MP3; a0.play().catch(() => {}); } } catch (_) {}
                         HF.tab = nm; HF.srFails = 0; HF.lastReal = Date.now(); clearTimeout(HF.muteT); HF.muteUntil = 0; HF.mode = SR && !IOS ? 'speech' : 'record'; wake(); stopSpeak(); listen();
                         status('🎧 hands-free on for # ' + nm + ' - talk, pause to send. "Mute for 10 minutes" to rest the mic, "stop" to end. Off by itself after 30 min of nothing said.');
@@ -6319,6 +6323,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             CMP.actx = null; CMP.analyser = null; CMP.audio = null; CMP.unlocked = false; CMP.needReset = false;
         }
         function cmpEnsureAudio(fromGesture) {
+            if (fromGesture || cmpActive()) { try { if (navigator.audioSession && navigator.audioSession.type !== 'play-and-record') navigator.audioSession.type = 'play-and-record'; } catch (_) {} }
             if (fromGesture && (CMP.needReset || (CMP.actx && (CMP.actx.state === 'interrupted' || CMP.actx.state === 'closed')))) cmpResetAudio();
             if (!CMP.audio) { CMP.audio = new Audio(); CMP.audio.preload = 'auto'; CMP.audio.setAttribute('playsinline', ''); }
             if (!CMP.plainAudio) { CMP.plainAudio = new Audio(); CMP.plainAudio.preload = 'auto'; CMP.plainAudio.setAttribute('playsinline', ''); }
@@ -6344,17 +6349,34 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const cb = CMP.stopCb; CMP.stopCb = null; if (cb) cb();
             if (CMP.av) { try { CMP.av.endWords(); } catch (_) {} }
         }
-        function cmpSpeakable(t) {   // stage directions / links / emoji are shown, never spoken (onlinechat's speakable, trimmed)
+        function cmpSpeakable(t) {   // stage directions / links / emoji are shown, never spoken (onlinechat's speakable, trimmed); **bold** is unwrapped and spoken
             return cleanReply(String(t || '')).replace(/```[\s\S]*?```/g, ' ').replace(/https?:\/\/\S+/g, ' link ')
-                .replace(/\*\*[\s\S]{1,300}?\*\*/g, ' ').replace(/\*[\s\S]{1,300}?\*/g, ' ').replace(/(^|\s)_[^_]{1,200}_(?=\s|[.,!?]|$)/g, ' ')
+                .replace(/\*\*([\s\S]{1,300}?)\*\*/g, '$1').replace(/\*[\s\S]{1,300}?\*/g, ' ').replace(/(^|\s)_[^_]{1,200}_(?=\s|[.,!?]|$)/g, ' ')
                 .replace(/[(\[]\s*([^()\[\]\d]{1,60})\s*[)\]]/g, (m, inner) => inner.trim().split(/\s+/).length <= 7 ? ' ' : m)
                 .replace(/[#>`|]+/g, ' ').replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, '').replace(/~+/g, '')
                 .replace(/\s*(?:\.{3,}|…)+\s*/g, ', ').replace(/\s+/g, ' ').trim();
         }
-        function cmpChunks(t, max = 280) {
+        function cmpChunks(t, max = 520) {   // tts_svc MAX_CHARS=600: keep most replies in 1 call; split on sentence/clause/word edges, merge tiny tails
             const out = []; let cur = '';
-            for (const s of (t.match(/[^.!?]+[.!?]*\s*/g) || [t])) { if (cur && (cur + s).length > max) { out.push(cur.trim()); cur = ''; } cur += s; while (cur.length > max) { out.push(cur.slice(0, max)); cur = cur.slice(max); } }
+            const pushSplit = s => {
+                while (s.length > max) {
+                    let cut = s.lastIndexOf(', ', max);
+                    if (cut < max * 0.45) cut = s.lastIndexOf('; ', max);
+                    if (cut < max * 0.45) cut = s.lastIndexOf(' ', max);
+                    if (cut < 1) cut = max; else cut++;
+                    out.push(s.slice(0, cut).trim()); s = s.slice(cut).trim();
+                }
+                if (s) cur = s;
+            };
+            for (const s of (t.match(/[^.!?]+[.!?]*\s*/g) || [t])) {
+                if (cur && (cur + s).length > max) { out.push(cur.trim()); cur = ''; }
+                if ((cur + s).length > max) { if (cur.trim()) { out.push(cur.trim()); cur = ''; } pushSplit(s.trim()); }
+                else cur += s;
+            }
             if (cur.trim()) out.push(cur.trim());
+            if (out.length > 1 && out[out.length - 1].length < 55 && out[out.length - 2].length + 1 + out[out.length - 1].length <= 585) {
+                const tail = out.pop(); out[out.length - 1] += ' ' + tail;
+            }
             return out;
         }
         function cmpMood(text) {   // onlinechat's detectMood -> expression
@@ -6979,36 +7001,62 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         // no space ("...of laborCan you open up..."), with enhance OFF. At send: if the text is (nearly) the same words twice in a row,
         // keep the first copy (that's where L's own edits land). Needs 10+ words and >=85% word match so a real repeat ("ha ha") survives.
         function dedupeDictation(text) {
-            const s = String(text || '');
+            let s = String(text || ''), removed = false;
+            const key = x => x.toLowerCase().replace(/’/g, "'").replace(/[^a-z0-9']/g, '');
+            // 1. Whole-message A + A repeat (20+ words, >=85% match; preserves trailing extra words on copy 2)
             const norm = s.replace(/([a-z0-9.,?!])([A-Z])/g, '$1 $2');   // split glued junctions for the comparison only
             const w = norm.split(/\s+/).filter(Boolean), n = w.length;
-            if (n < 20) return { text: s, removed: false };
-            const key = x => x.toLowerCase().replace(/[^a-z0-9']/g, '');
-            // the second copy can carry a few extra words at the end (L kept talking: "...Let's go over it.") - try split points around
-            // the middle, compare the first copy against the start of the second, keep the best; extra tail words of copy 2 are kept
-            const mid = Math.floor(n / 2), span = Math.max(3, Math.ceil(n * 0.08));
-            let best = null;
-            for (let i = mid - span; i <= mid + span; i++) {
-                if (i < 10 || n - i < 10) continue;
-                const a = w.slice(0, i).map(key), b = w.slice(i).map(key);
-                if (b.length < a.length * 0.9 || b.length > a.length * 1.2) continue;
-                let same = 0;
-                for (let j = 0; j < a.length; j++) if (a[j] === b[j]) same++;
-                const r = same / a.length;
-                if (r >= 0.85 && (!best || r > best.r)) best = { i, r, extra: w.slice(i + a.length) };
-            }
-            if (best) {
-                // cut the ORIGINAL text where the second copy starts: find its first 4 words (glue allowed) after the 40% mark
-                const esc = w.slice(best.i, best.i + 4).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
-                const re = new RegExp(esc, 'g'); let hit = -1, mm;
-                while ((mm = re.exec(s))) { if (mm.index > s.length * 0.4) { hit = mm.index; break; } }
-                if (hit > 0) {
-                    let first = s.slice(0, hit).trim();
-                    if (best.extra.length) first = first.replace(/[\s.]*$/, '. ') + best.extra.join(' ');
-                    return { text: first.trim(), removed: true };
+            if (n >= 20) {
+                const mid = Math.floor(n / 2), span = Math.max(3, Math.ceil(n * 0.08));
+                let best = null;
+                for (let i = mid - span; i <= mid + span; i++) {
+                    if (i < 10 || n - i < 10) continue;
+                    const a = w.slice(0, i).map(key), b = w.slice(i).map(key);
+                    if (b.length < a.length * 0.9 || b.length > a.length * 1.2) continue;
+                    let same = 0;
+                    for (let j = 0; j < a.length; j++) if (a[j] === b[j]) same++;
+                    const r = same / a.length;
+                    if (r >= 0.85 && (!best || r > best.r)) best = { i, r, extra: w.slice(i + a.length) };
+                }
+                if (best) {
+                    const esc = w.slice(best.i, best.i + 4).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
+                    const re = new RegExp(esc, 'g'); let hit = -1, mm;
+                    while ((mm = re.exec(s))) { if (mm.index > s.length * 0.4) { hit = mm.index; break; } }
+                    if (hit > 0) {
+                        let first = s.slice(0, hit).trim();
+                        if (best.extra.length) first = first.replace(/[\s.]*$/, '. ') + best.extra.join(' ');
+                        s = first.trim(); removed = true;
+                    }
                 }
             }
-            return { text: s, removed: false };
+            // 2. Adjacent repeated sentence/clause anywhere (4..30 words: A + A + B, e.g. iOS dictation re-commit)
+            for (let pass = 0; pass < 4; pass++) {
+                const toks = []; let m; const wre = /[A-Za-z0-9'’]+/g;
+                while ((m = wre.exec(s))) { const k = key(m[0]); if (k) toks.push({ k, start: m.index, end: m.index + m[0].length }); }
+                let hit = null;
+                for (let i = 0; i <= toks.length - 8 && !hit; i++) {
+                    const maxL = Math.min(30, Math.floor((toks.length - i) / 2));
+                    for (let L = maxL; L >= 4; L--) {
+                        let ok = true;
+                        for (let j = 0; j < L; j++) if (toks[i + j].k !== toks[i + L + j].k) { ok = false; break; }
+                        if (ok) { hit = { i, L }; break; }
+                    }
+                }
+                if (!hit) break;
+                const { i, L } = hit;
+                const between = s.slice(toks[i + L - 1].end, toks[i + L].start);
+                const after2 = s.slice(toks[i + 2 * L - 1].end, toks[i + 2 * L] ? toks[i + 2 * L].start : s.length);
+                if (/[?!]/.test(after2) && !/[?!]/.test(between)) {
+                    s = (s.slice(0, toks[i].start) + s.slice(toks[i + L].start)).replace(/[ \t]{2,}/g, ' ').trim();
+                } else {
+                    const p1 = (between.match(/[.!?]+/) || [''])[0], p2 = (after2.match(/[.!?]+/) || [''])[0];
+                    const tailStart = toks[i + 2 * L] ? toks[i + 2 * L].start : s.length;
+                    const glue = tailStart < s.length ? ' ' : '';
+                    s = (s.slice(0, toks[i + L - 1].end) + (p1 || p2) + glue + s.slice(tailStart)).replace(/[ \t]{2,}/g, ' ').trim();
+                }
+                removed = true;
+            }
+            return { text: s, removed };
         }
         window.__dcDedupeDictation = dedupeDictation;   // test hook
 
@@ -7030,9 +7078,12 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             // 1.0.292 BOT TAB: typed in a tab that is set to the account's own bot -> it goes to the bot, whatever the picker says
             const target = (!noBot && forcedTopic === undefined && !DC.mainSession && botTabOn(sendTab)) ? 'local' : (($('#dc-chat-target') && $('#dc-chat-target').value) || 'droplet');
             const enhOn = !!($('#dc-chat-enhance') && $('#dc-chat-enhance').checked) && target !== 'command' && !raw.startsWith('/');   // a slash command is for the TUI - enhancing it into prose would destroy it
+            const voiceDraft = ta.dataset.hfVoice === '1' || !!(window.__dcVoiceDraft && window.__dcVoiceDraft());
             // the last sentence rarely gets its rewrite before Send (L's test: "rtyping", "to to" went out raw) - hold the
-            // send up to 1.5 s for the tail's pass (was 3.5, it read as a missed tap - L 2026-10-30), then the local tidy: spaces, first capital, a final period (2026-09-25)
-            if (enhOn && window.__dcLiveFlush) { const st = $('#dc-chat-status'); if (st) st.textContent = '✨ finishing…'; try { await window.__dcLiveFlush(1500); } catch (_) {} raw = ta.value.trim() || ((KIT && KIT.hasAtt()) ? raw : ''); if (st && st.textContent === '✨ finishing…') st.textContent = ''; if (!raw) return; }
+            // send up to 1.5 s for the tail's pass (was 3.5, it read as a missed tap - L 2026-10-30), then the local tidy: spaces, first capital, a final period (2026-09-25).
+            // Voice-to-text drafts (iOS dictation + hands-free Whisper) skip liveFlush so the 3b rewriter never mangles spoken text.
+            if (enhOn && !voiceDraft && window.__dcLiveFlush) { const st = $('#dc-chat-status'); if (st) st.textContent = '✨ finishing…'; try { await window.__dcLiveFlush(1500); } catch (_) {} raw = ta.value.trim() || ((KIT && KIT.hasAtt()) ? raw : ''); if (st && st.textContent === '✨ finishing…') st.textContent = ''; if (!raw) return; }
+            delete ta.dataset.hfVoice; if (voiceDraft && window.__dcLiveReset) window.__dcLiveReset();
             if (enhOn && window.__dcTidy) { raw = window.__dcTidy(raw); ta.value = raw; }
             if (target !== 'command' && !raw.startsWith('/')) { const dd = dedupeDictation(raw); if (dd.removed) { raw = dd.text; ta.value = raw; const stD = $('#dc-chat-status'); if (stD) stD.textContent = '✂ duplicate dictation removed'; } }
             const wantPing = !!($('#dc-chat-ping') && $('#dc-chat-ping').checked);
@@ -8206,8 +8257,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             // still speaking (an instant fix, a rewrite splice) gets dictation's buffer re-applied on top = doubled words. So: a multi-word
             // insert (dictation / swipe / iOS replacement) opens a quiet window - no fixes, no splice - until 1.2 s pass with no new chunk;
             // then ONE catch-up pass walks the whole dictated span. Typed text never enters the window (a key inserts one character).
-            let dictUntil = 0, dictFrom = -1, dictTimer = null;
-            const dictating = () => Date.now() < dictUntil;
+            let dictUntil = 0, dictFrom = -1, dictTimer = null, dictatedDraft = false;
+            const dictating = () => Date.now() < dictUntil || dictatedDraft || ta.dataset.hfVoice === '1';
             // CARET RULE (Chrome, verified 2026-09-25): setRangeText(..., 'preserve') with the caret sitting EXACTLY at the end of the
             // replaced range does not keep the caret - it SELECTS the new text, and his next key wipes it. Every replacement that can
             // meet the caret at its end sets the caret by hand: past the range -> shifted by the length change; else the range's end.
@@ -8273,14 +8324,17 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 // the undo itself checks the text is still there. The old `lastFix = null` on every input killed both on the next key.
                 lastInputAt = Date.now();
                 if (!on() || !e.inputType || !e.inputType.startsWith('insert') || e.isComposing) return;   // isComposing: an Android IME is mid-word; touching the box now breaks its composition
+                if (ta.dataset.hfVoice === '1' || dictatedDraft) { clearTimeout(timer); clearTimeout(dictTimer); clearTimeout(deferredTimer); deferredApply = null; if (ctl && !flushing) { try { ctl.abort(); } catch (_) {} } return; }
                 const caret = ta.selectionStart; if (caret !== ta.selectionEnd) return;
                 const atEnd = caret === ta.value.length;
-                // a chunk = dictation / swipe / an iOS replacement: hold every edit, remember where the span began, pass once it is quiet
+                // a chunk = dictation / iOS replacement: lock live Enhance off for this entire draft so setRangeText never collides with iOS dictation
                 const chunk = e.inputType === 'insertReplacementText' || e.inputType === 'insertFromComposition' || (e.inputType === 'insertText' && !!e.data && /\S\s+\S/.test(e.data));
                 if (chunk || dictating()) {
-                    if (chunk) { if (!dictating()) enhLog('dictation hold'); dictUntil = Date.now() + 1200; const st = Math.max(0, caret - ((e.data && e.data.length) || 0) - 1); dictFrom = dictFrom < 0 ? st : Math.min(dictFrom, st); }
-                    clearTimeout(timer);   // 1.0.212: a new phrase cancels a rewrite still waiting from the last one
-                    clearTimeout(dictTimer); dictTimer = setTimeout(dictQuiet, 1250); return;
+                    if (!dictatedDraft) enhLog('voice draft - enhance paused');
+                    dictatedDraft = true; dictUntil = Date.now() + 1200; dictFrom = -1;
+                    clearTimeout(timer); clearTimeout(dictTimer); clearTimeout(deferredTimer); deferredApply = null;
+                    if (ctl && !flushing) { try { ctl.abort(); } catch (_) {} }
+                    hideGhost(); return;
                 }
                 // a rewrite held back mid-word lands now that a separator arrived (before the instant fixes look at the new word)
                 if (deferredApply && /[\s.,!?;:]$/.test(ta.value.slice(0, caret))) { const f = deferredApply; deferredApply = null; clearTimeout(deferredTimer); f(); }
@@ -8335,7 +8389,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             // --- 2. rewrite (in the text when he has paused at the end; waits for Tab when he is editing the middle) ---
             const suggest = minWords => { const p = suggestRun(minWords); if (inflight && !inflight.p) inflight.p = p; return p; };
             async function suggestRun(minWords) {
-                const full = ta.value; if (!on() || !ollamaOk() || full.startsWith('/')) return;
+                const full = ta.value; if (!on() || !ollamaOk() || full.startsWith('/') || dictatedDraft || ta.dataset.hfVoice === '1') return;
                 if (stable > full.length) stable = 0;
                 let at = stable; const tailEnd = full.length;
                 const rawTail = full.slice(at);
@@ -8463,15 +8517,15 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             ta.addEventListener('focus', () => { if (on()) warm(); });
             ta.addEventListener('input', e => {
                 clearTimeout(timer);
-                if (!ta.value) { hideGhost(); lastRewrite = null; stable = 0; lastSrc = ''; if (ctl) ctl.abort(); return; }
-                if (ta.value.length === 1 && on()) warm();
+                if (!ta.value) { hideGhost(); lastRewrite = null; stable = 0; lastSrc = ''; dictatedDraft = false; delete ta.dataset.hfVoice; if (ctl) ctl.abort(); return; }
+                if (ta.value.length === 1 && on() && !dictating()) warm();
                 if (ta.selectionStart < stable) stable = 0;                                     // he went back to edit rewritten text: start over from the top
                 if (ghost.dataset.kind === 'ready' && !ghost.hidden) hideGhost();
                 // a finished sentence (". " "! " "? ") goes to the model at once, while he types the next one -
                 // that is how a long message gets fixed as it grows instead of all at the end. Judged from the text before
                 // the caret, not the typed character, so a swipe-typed "word. " counts too.
                 const p = ta.selectionStart;
-                if (dictating()) return;   // dictation guard: the quiet pass schedules the model once the phrase has settled
+                if (dictating()) return;   // voice-to-text guard: never schedule live LLM rewrites on dictated or hands-free drafts
                 if (e.inputType && e.inputType.startsWith('insert') && p === ta.value.length && /[.!?]\s$/.test(ta.value.slice(0, p))) { suggest(3); return; }
                 timer = setTimeout(() => suggest(5), 700);
             });
@@ -8500,17 +8554,18 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             sendBtn && sendBtn.addEventListener('click', () => { if (flushing) return; clearTimeout(timer); if (ctl) ctl.abort(); hideGhost(); lastRewrite = null; stable = 0; lastSrc = ''; });
             const liveReset = () => {
                 clearTimeout(timer); clearTimeout(dictTimer); clearTimeout(deferredTimer);
-                deferredApply = null; dictUntil = 0; dictFrom = -1;
+                deferredApply = null; dictUntil = 0; dictFrom = -1; dictatedDraft = false; delete ta.dataset.hfVoice;
                 if (ctl && !flushing) { try { ctl.abort(); } catch (_) {} }
                 hideGhost(); lastRewrite = null; lastFix = null; stable = 0; lastSrc = '';
             };
-            const liveState = () => ({ stable, lastSrc, hasRewrite: !!lastRewrite, flushing, inflight: !!inflight });
+            const liveState = () => ({ stable, lastSrc, hasRewrite: !!lastRewrite, flushing, inflight: !!inflight, dictatedDraft });
             if (hooks) { window.__dcLiveFix = w => fixFor(String(w || '').toLowerCase()) || null;   // test hooks
                 window.__dcLiveState = liveState;
-                window.__dcLiveReset = liveReset; }
+                window.__dcLiveReset = liveReset;
+                window.__dcVoiceDraft = () => dictatedDraft || ta.dataset.hfVoice === '1'; }
             // Send calls this: give the unrewritten tail its pass now (3+ words), but never wait longer than `ms`. A request already in
             // the air for exactly this tail (the ". " trigger fired a second ago) is waited for, not aborted and asked again.
-            const liveFlush = ms => { if (!on() || !ollamaOk()) return Promise.resolve(); clearTimeout(timer); flushing = true; forceApply = true;
+            const liveFlush = ms => { if (!on() || !ollamaOk() || dictatedDraft || ta.dataset.hfVoice === '1') return Promise.resolve(); clearTimeout(timer); flushing = true; forceApply = true;
                 const tail = norm(ta.value.slice(stable));
                 // a request out for exactly this tail: wait for it. One out for an older piece: let it land (the server is on it
                 // anyway; it advances `stable`), then ask for what is left. Nothing out: ask now.
