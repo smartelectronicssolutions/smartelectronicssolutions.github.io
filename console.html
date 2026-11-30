@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.434"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.435"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -6105,12 +6105,12 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             await set(pendRef, { s: 'D', who: DC.botWho || 'Bot', text: `…thinking (${brainLabel})`, ts: Date.now(), pending: true, local: true, brainAI: 'local', ...tpc });   // her name on the bubble when she has one
             $('#dc-chat-status').textContent = brain === 'local' ? ('🦙 local: ' + MODEL + '…') : ('🧠 ' + brainLabel + '…');
             const topic = tpc.topic || '';
-            const rawHist = Object.entries(DC.chatTurns || {}).filter(([k, t]) => t && !t.pending && t.text && (t.topic || '') === topic).sort((a, b) => (a[1].ts || 0) - (b[1].ts || 0)).slice(-14);
+            const rawHist = Object.entries(DC.chatTurns || {}).filter(([k, t]) => t && !t.pending && !t.err && !t.pic && t.text && (t.topic || '') === topic).sort((a, b) => (a[1].ts || 0) - (b[1].ts || 0)).slice(-26);
             try { await encOpenMany(rawHist.map(([, t]) => t)); } catch (_) {}   // open sealed turns before building bot history
-            const hist = rawHist.map(([k, t]) => [k, encShow(t)]).filter(([k, t]) => t && !t.encLocked && t.text).slice(-12)
-                .map(([k, t]) => ({ role: t.s === 'L' ? 'user' : 'assistant', content: String(t.enhanced || t.text).slice(0, 4000) }));
+            const hist = rawHist.map(([k, t]) => [k, encShow(t)]).filter(([k, t]) => t && !t.encLocked && t.text).slice(-24)
+                .map(([k, t]) => ({ role: t.s === 'L' ? 'user' : 'assistant', content: String(t.enhanced || t.text).slice(0, 6000) }));
             if (hist.length && hist[hist.length - 1].role === 'user') hist.pop();   // the turn we just wrote - re-added below as the prompt
-            let reply = '';
+            let reply = '', isErr = false;
             try {
                 const hdrs = { 'Content-Type': 'application/json' };
                 if (__auth.currentUser) { try { hdrs.Authorization = 'Bearer ' + await __auth.currentUser.getIdToken(); } catch (_) {} }
@@ -6121,17 +6121,21 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                         body: JSON.stringify({ model: MODEL, brain, stream: false, ...(viaCtx2 ? { ctx: 2 } : {}), messages: msgs }) });
                         return await res.json(); } finally { clearTimeout(tmr); }
                 };
-                let data; try { data = await askBot(ctx2); } catch (e) { if (!ctx2) throw e; data = { ok: false, error: String((e && e.message) || e) }; }   // 1.0.357: any failure on the new path -> the old way below
-                if (ctx2 && data && data.ok === false) { console.info('[bot-ctx2] server said no, asking the old way:', data.error); data = await askBot(false); }
-                else if (ctx2) { if (data.mood) (window.__dcMood = window.__dcMood || {})[pendRef.key] = String(data.mood); acts = data.actions || null; }
-                if (data.brainNote) console.info('[bot-brain]', data.brainNote);
-                reply = String((data.message && data.message.content) || data.error || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim() || '(empty reply)';
-                // [MEMORY:key=value] tags -> {uid}/chat/bot/memory (Yuki's convention, kept); never shown in the bubble
-                if (DC.uid) for (const [, k, v] of reply.matchAll(/\[MEMORY:([^=\]]+)=([^\]]+)\]/gi)) { try { await set(ref(database, `${DC.uid}/chat/bot/memory/${k.trim().replace(/[.#$\[\]\/]/g, '_')}`), { value: v.trim(), updated: Date.now() }); } catch (_) {} }
-                reply = reply.replace(/\[MEMORY:[^\]]+\]/gi, '').replace(/\[MOOD:\w+\]/gi, '').trim() || '(empty reply)';
-            } catch (e) { reply = `⚠ Bot (${brainLabel}) failed: ` + (e.name === 'AbortError' ? 'timed out after 3 min' : (e.message || e)); }
+                const data = await askBot(ctx2);
+                if (ctx2 && data && data.ok === false) {
+                    isErr = true;
+                    reply = `⚠ Yuki (${brainLabel}) didn't answer: ${data.error || 'unavailable'} — try again`;
+                } else {
+                    if (ctx2) { if (data.mood) (window.__dcMood = window.__dcMood || {})[pendRef.key] = String(data.mood); acts = data.actions || null; }
+                    if (data.brainNote) console.info('[bot-brain]', data.brainNote);
+                    reply = String((data.message && data.message.content) || data.error || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim() || '(empty reply)';
+                    // [MEMORY:key=value] tags -> {uid}/chat/bot/memory (Yuki's convention, kept); never shown in the bubble
+                    if (DC.uid) for (const [, k, v] of reply.matchAll(/\[MEMORY:([^=\]]+)=([^\]]+)\]/gi)) { try { await set(ref(database, `${DC.uid}/chat/bot/memory/${k.trim().replace(/[.#$\[\]\/]/g, '_')}`), { value: v.trim(), updated: Date.now() }); } catch (_) {} }
+                    reply = reply.replace(/\[MEMORY:[^\]]+\]/gi, '').replace(/\[MOOD:\w+\]/gi, '').trim() || '(empty reply)';
+                }
+            } catch (e) { isErr = true; reply = `⚠ Bot (${brainLabel}) failed: ` + (e.name === 'AbortError' ? 'timed out after 3 min' : (e.message || e)); }
             let encR; try { encR = await encFields(topic, reply); } catch (_) { encR = { text: '🔒 reply withheld - it could not be encrypted on this device', enc: null, encKey: null }; }   // 🔒 trial 11-19
-            await update(pendRef, { ...encR, pending: null, ts: Date.now() });
+            await update(pendRef, { ...encR, ...(isErr ? { err: true } : {}), pending: null, ts: Date.now() });
             $('#dc-chat-status').textContent = '';
             // 1.0.356: what she really started on the server this turn (her change_outfit / generate_picture tools)
             try { if (acts && acts.outfit) { cmpNote('changing outfit…', false, 0); cmpPollOutfit(); } } catch (_) {}
@@ -6632,8 +6636,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         // what this message is, for the send path: 'img' | 'anim' | null. Counts plain messages so "more" stops meaning a picture after 3 of them.
         function cmpPicAsk(raw) {
             if (!CMP.flag || !DC.uid || DC.remote || DC.guest || cmpTarget() !== 'local' || !raw || raw.startsWith('/')) return null;
-            if (CMP.cfg.ctx === 2 && (CMP_FIT_RE.test(raw) || /\[attached (?:photo|image) "/.test(raw))) return null;   // 1.0.356: "wear the outfit in this photo" is hers to answer, not a picture ask
             if (CMP_ANIM_RE.test(raw)) return 'anim';
+            if (CMP.cfg.ctx === 2) return null;   // 2026-11-29 Phase 1: under ctx 2, Yuki's generate_picture tool is the only picture trigger (no regex hijack)
             if (CMP_IMG_RE.test(raw) || (CMP_PIC.last !== null && CMP_MORE_RE.test(raw))) return 'img';
             if (CMP_PIC.last !== null && ++CMP_PIC.miss >= 3) { CMP_PIC.last = null; CMP_PIC.miss = 0; }
             return null;
