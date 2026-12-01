@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.442"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.443"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -3065,7 +3065,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             try {
                 if (DC.speakingKey) return;
                 if (window.__dcHF && window.__dcHF.tab !== null && window.__dcHF.tab !== undefined) return;
-                if (typeof CMP !== 'undefined' && typeof cmpActive === 'function' && cmpActive() && CMP.cfg.voiceOn !== false) return;
+                if (typeof CMP !== 'undefined' && CMP.speaking) return;   // 1.0.443: only while the companion is speaking a line
             } catch (_) {}
             dcAudioSession('ambient');
         }
@@ -6351,7 +6351,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             CMP.actx = null; CMP.analyser = null; CMP.audio = null; CMP.unlocked = false; CMP.needReset = false;
         }
         function cmpEnsureAudio(fromGesture) {
-            if (cmpActive()) dcAudioSession('play-and-record');
+            // 1.0.443 (L 2026-11-30 "Yuki tab cancels audio"): no audioSession change here any more. Every tap in the bot tab used to
+            // set 'play-and-record', which stopped the phone's music before she said a word. The unlock below runs in the mixing
+            // ('ambient') mode; cmpSay() takes the audio ('playback') only while a line is spoken and gives it back after.
             if (fromGesture && (CMP.needReset || (CMP.actx && (CMP.actx.state === 'interrupted' || CMP.actx.state === 'closed')))) cmpResetAudio();
             if (!CMP.audio) { CMP.audio = new Audio(); CMP.audio.preload = 'auto'; CMP.audio.setAttribute('playsinline', ''); }
             if (!CMP.plainAudio) { CMP.plainAudio = new Audio(); CMP.plainAudio.preload = 'auto'; CMP.plainAudio.setAttribute('playsinline', ''); }
@@ -6378,6 +6380,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             for (const a of [CMP.audio, CMP.plainAudio]) { if (a) { try { a.pause(); } catch (_) {} } }
             const cb = CMP.stopCb; CMP.stopCb = null; if (cb) cb();
             if (CMP.av) { try { CMP.av.endWords(); } catch (_) {} }
+            if (CMP.speaking) { CMP.speaking = false; dcRestoreAmbient(); }   // 1.0.443: the phone's other audio may play again
         }
         function cmpSpeakable(t) {   // stage directions / links / emoji are shown, never spoken (onlinechat's speakable, trimmed); **bold** is unwrapped and spoken
             return cleanReply(String(t || '')).replace(/```[\s\S]*?```/g, ' ').replace(/https?:\/\/\S+/g, ' link ')
@@ -6491,9 +6494,14 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (!clean || CMP.cfg.voiceOn === false) return;
             cmpEnsureAudio();
             const voice = (cmpDef(CMP.key) || CMP_AV[CMP_DEFAULT]).voice;
-            let ok = await cmpKokoro(clean, gen, voice);
-            if (gen !== CMP.gen) return;
-            if (!ok) await cmpDevice(clean, gen);
+            // 1.0.443: the audio is hers only from here to the end of the line (hands-free keeps its own 'play-and-record')
+            CMP.speaking = true;
+            if (!(window.__dcHF && window.__dcHF.tab !== null && window.__dcHF.tab !== undefined)) dcAudioSession('playback');
+            try {
+                let ok = await cmpKokoro(clean, gen, voice);
+                if (gen !== CMP.gen) return;
+                if (!ok) await cmpDevice(clean, gen);
+            } finally { if (gen === CMP.gen) { CMP.speaking = false; dcRestoreAmbient(); } }
             setTimeout(() => { if (gen === CMP.gen && CMP.av) CMP.av.setExpression('neutral', 1); }, 1800);
         }
         // a NEW finished reply from this account's bot (page Local = brainAI 'local', se-hosted = 'yuki' / persona yuki) in the open tab is
