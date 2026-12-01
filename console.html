@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.443"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.444"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -5348,7 +5348,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             try {
                 const tok = await __auth.currentUser?.getIdToken();
                 const r = await fetch(BOT_CHAT_URL + '/brains', { headers: tok ? { Authorization: 'Bearer ' + tok } : {} });
-                if (r.ok) st = await r.json();
+                if (r.ok) { st = await r.json(); if (st.defaults && st.defaults.local) DC.botLocalModel = String(st.defaults.local); }
             } catch (_) { st = { local: true, down: true }; }
             let saved = savedOpt;
             if (!saved) { try { saved = (await get(ref(database, `${DC.uid}/chat/bot/brain`))).val() || 'local'; } catch (_) { saved = 'local'; } }
@@ -6167,10 +6167,17 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             // the server builds her prompt (persona + who Luis is + lorebook + tools). Rollback = clear that one value. If the
             // server says no (ok:false), this same turn is re-asked the old way, so a reply always lands.
             if (DC.uid && !DC.guest) { try { ctx2 = (await get(ref(database, `${DC.uid}/chat/bot/ctx`))).val() === 2; } catch (_) {} }
-            const brainLabel = brain === 'local' ? 'home server' : (BOT_BRAIN_NAMES[brain] || brain);
+            if (brain === 'local' && ctx2 && !DC.botLocalModel) {
+                try {
+                    const bctl = new AbortController(), btmr = setTimeout(() => bctl.abort(), 2000);
+                    try { const br = await fetch(BOT_CHAT_URL + '/brains', { signal: bctl.signal }); if (br.ok) { const bs = await br.json(); if (bs.defaults && bs.defaults.local) DC.botLocalModel = String(bs.defaults.local); } } finally { clearTimeout(btmr); }
+                } catch (_) {}
+            }
+            const localModel = (ctx2 && DC.botLocalModel) ? DC.botLocalModel : MODEL;
+            const brainLabel = brain === 'local' ? localModel : (BOT_BRAIN_NAMES[brain] || brain);
             const pendRef = push(ref(database, turns));
             await set(pendRef, { s: 'D', who: DC.botWho || 'Bot', text: `…thinking (${brainLabel})`, ts: Date.now(), pending: true, local: true, brainAI: 'local', ...tpc });   // her name on the bubble when she has one
-            $('#dc-chat-status').textContent = brain === 'local' ? ('🦙 local: ' + MODEL + '…') : ('🧠 ' + brainLabel + '…');
+            $('#dc-chat-status').textContent = brain === 'local' ? ('🦙 ' + localModel + '…') : ('🧠 ' + brainLabel + '…');
             const topic = tpc.topic || '';
             const rawHist = Object.entries(DC.chatTurns || {}).filter(([k, t]) => t && !t.pending && !t.err && !t.pic && t.text && (t.topic || '') === topic).sort((a, b) => (a[1].ts || 0) - (b[1].ts || 0)).slice(-26);
             try { await encOpenMany(rawHist.map(([, t]) => t)); } catch (_) {}   // open sealed turns before building bot history
