@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.444"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.445"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -6003,6 +6003,16 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         setInterval(() => { paintNow(); paintWait(); }, 5000);
         function reconcilePending(obj) {
             for (const [k, t] of Object.entries(obj || {})) {
+                // 1.0.445 (Yuki update r6, 2026-12-01): a local bot bubble (no job) whose reply never came back - page closed, or the
+                // tunnel cut a long turn near 100 s - expires after 5 min instead of "…thinking" forever. Pictures excluded (they run
+                // 8-12 min); no ts on the update so the companion never reads it aloud.
+                if (t && t.s === 'D' && t.pending && t.local && !t.jobId && !t.pic && !DC.pendWatch[k]) {
+                    DC.pendWatch[k] = true;
+                    setTimeout(async () => { const cur = (DC.chatTurns || {})[k];
+                        if (cur && cur.pending && !cur.jobId) { try { await update(ref(database, `${DC.base}/chat/turns/${k}`), { text: "⚠ This reply never came back (the connection dropped while the bot was thinking). Ask again.", pending: null, err: true }); } catch (_) {} }
+                        delete DC.pendWatch[k]; }, Math.max(2000, 300000 - (Date.now() - (t.ts || Date.now()))));
+                    continue;
+                }
                 if (!t || t.s !== 'D' || !t.pending || !t.jobId || DC.pendWatch[k]) continue;
                 DC.pendWatch[k] = true;
                 const jr = ref(database, `${DC.base}/jobs/${t.jobId}`), tr = ref(database, `${DC.base}/chat/turns/${k}`);
@@ -6213,7 +6223,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             $('#dc-chat-status').textContent = '';
             // 1.0.356: what she really started on the server this turn (her change_outfit / generate_picture tools)
             try { if (acts && acts.outfit) { cmpNote('changing outfit…', false, 0); cmpPollOutfit(); } } catch (_) {}
-            try { if (acts && acts.picture && acts.picture.scene && window.__dcCmpPic) window.__dcCmpPic.run('img', String(acts.picture.scene), tpc, turns, { quiet: true, thing: acts.picture.of_you === false }).catch(() => {}); } catch (_) {}
+            try { if (acts && acts.picture && acts.picture.scene && window.__dcCmpPic) window.__dcCmpPic.run('img', String(acts.picture.scene), tpc, turns, { quiet: true, thing: acts.picture.of_you === false, ask: prompt }).catch(() => {}); } catch (_) {}
         }
         // ---- COMPANION EXTRA (2026-11-21, L: "retire the online chat, take all those capabilities and bring them into the console
         // app, as an extra - off by default for anyone else but on for me" + "it would work with whichever bot the logged in user
@@ -6516,7 +6526,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         window.__dcCmpTurns = obj => {
             try { cmpPicOrphans(obj); } catch (_) {}
             if (!cmpActive()) { CMP.seen = null; return; }
-            const isBot = t => t && t.s === 'D' && !t.pending && (t.brainAI === 'local' || t.brainAI === 'yuki' || t.persona === 'yuki');
+            const isBot = t => t && t.s === 'D' && !t.pending && !t.err && !t.pic && (t.brainAI === 'local' || t.brainAI === 'yuki' || t.persona === 'yuki');   // 1.0.445: errors and picture bubbles are never read aloud
             if (!CMP.seen) { CMP.seen = new Set(Object.keys(obj || {}).filter(k => isBot(obj[k]))); return; }
             const topic = DC.topic || '';
             for (const [k, t] of Object.entries(obj || {})) {
@@ -6702,14 +6712,19 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         // ({uid}/console/attach/<year>/, where chat photos already go) and rides the bot's bubble as `att`, so it survives a
         // reload and shows on every device. "animate" asks start a clip on the animate proxy the same way. The bubble is pending
         // ("drawing 1/3…") with a ✕ cancel (POST /sd/interrupt). It works the same whether the bot's words come from the page or
-        // from a daemon: the page draws either way. NOT ported: onlinechat's explicit (NSFW) branch - console pictures use the
-        // prompts as saved, and the default negative prompt keeps nudity out. Encrypted tabs are left alone (no picture there).
+        // from a daemon: the page draws either way. 1.0.445 (Yuki update r6): onlinechat's explicit branch is ported - only when
+        // the account's chat/bot/nsfw is on AND his words ask for it; the page sends its login token and yuki-api allows explicit
+        // for the owner's login only (anyone else gets the clothed picture). Encrypted tabs are left alone (no picture there).
         const CMP_SD = 'https://chat.luissolutions.us/sd/generate', CMP_ANIM = 'https://animate.luissolutions.us', CMP_SD_MODEL = 'NoobAI-XL-v1.1';
         const CMP_IMG_RE = /\b(draw|sketch|paint|generate|make|create|picture|image|photo|selfie|pic|show)\b.{0,60}\b(you\w*)\b|\bclose[- ]?up\b|\bclose[- ]?shot\b|\bnear[- ]?shot\b|\bhead[- ]?shot\b|\bbust[- ]?shot\b|\bhalf[- ]?body\b|\b(send|give|show)\b.{0,25}\b(pic|photo|image|picture|selfie|drawing|sketch)\b|\b(draw|sketch)\s+(me\s+)?(a|an|the|some)\s+\S|^\s*(please\s+)?(draw|sketch|paint)\s+(me\s+)?(?!(me|on|in|with|it|that|this|well|better|from|for)\b)\S|^(?!.*\b(i|how|what|why|when|should|can|could|to|you|it|was|is)\b)(?!.*\b(a|an|the)\s+(draw|sketch)\s*[.!]*\s*$)\s*(\S+\s+){1,5}(draw|sketch)\s*[.!]*\s*$/i;   /* 1.0.295: "draw a sword" = a thing (cmpPicThing); 1.0.298 (L: "the draw cat didnt work"): "draw cat" with no article, and "red sports car draw" */
         const CMP_MORE_RE = /^\s*(more|another\s*(one)?|again|one more|do it again|send more|sure|ok|okay|yes|yeah|yep|go ahead|do it)\s*[!~.]*\s*$/i;
         const CMP_ANIM_RE = /\banimate\b/i, CMP_HQ_RE = /\b(high.?quality|high.?res(olution)?|hq|4k|detailed|hd|big|large)\b/i;
         const CMP_CHAR = '(masterpiece:1.4), (best quality:1.4), (solo:1.5), 1girl, (white hair:1.3), long hair, (purple eyes:1.3), (pointy elf ears:1.3), (both ears visible:1.2), (petite:1.4), slender, clothed, dressed, anime style, (perfect anatomy:1.3), (correct proportions:1.3)';   // onlinechat's default character
         const CMP_NEG = '(worst quality:1.5), (low quality:1.5), (extra limbs:1.6), (extra arms:1.5), (extra ears:1.1), (animal ears:1.3), cat ears, missing ear, asymmetrical ears, bad anatomy, bad hands, ugly, deformed, nude, naked, nsfw, explicit, realistic, 3d, photo, blurry, 2girls, multiple girls, multiple people, duo, group';
+        const CMP_EXPLICIT_RE = /\b(naked|nude|explicit|nsfw|lewd|sexy|topless|pussy|cock|dick|ass|butt|boobs?|tits?|breast)\b/i;   // 1.0.445: onlinechat's three patterns
+        const CMP_CLOTHING_RE = /\b(clothed|dressed|clothes|outfit|dress|shirt|pants|skirt|blazer|suit|business\s*attire|office\s*wear|uniform|wearing|fully\s*clothed|lingerie)\b[^,]*/gi;
+        const CMP_NUDE_RE = /\b(nude|naked|nsfw|explicit|topless|lewd)\b[^,]*/gi;
+        const cmpTidy = s => s.replace(/,\s*,+/g, ',').replace(/^\s*,|,\s*$/g, '').trim();
         const CMP_PIC = { runs: {}, last: null, miss: 0, orph: {} };
         function cmpPicCount(text) {   // "send 3 pics" / "a couple of pictures" - capped at 5 (onlinechat's rule)
             const W = { one: 1, two: 2, three: 3, four: 4, five: 5, a: 1, an: 1, single: 1, couple: 2, few: 3 };
@@ -6750,8 +6765,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         }
         async function cmpPicCfg() {
             const rd = async p => { try { const s = await get(ref(database, p)); return s.exists() && s.val() ? String(s.val()) : ''; } catch (_) { return ''; } };
-            const [m, ch, ng] = await Promise.all([rd(`${DC.uid}/chat/bot/sdModel`), rd(`${DC.uid}/chat/bot/charPrompt`), rd(`${DC.uid}/chat/bot/negPrompt`)]);
-            return { model: m || (await rd('public/chat/bot/sdModel')) || CMP_SD_MODEL, char: ch || CMP_CHAR, neg: ng || CMP_NEG };
+            const rdB = async p => { try { return (await get(ref(database, p))).val() === true; } catch (_) { return false; } };
+            const [m, ch, ng, nsfw] = await Promise.all([rd(`${DC.uid}/chat/bot/sdModel`), rd(`${DC.uid}/chat/bot/charPrompt`), rd(`${DC.uid}/chat/bot/negPrompt`), rdB(`${DC.uid}/chat/bot/nsfw`)]);
+            return { model: m || (await rd('public/chat/bot/sdModel')) || CMP_SD_MODEL, char: ch || CMP_CHAR, neg: ng || CMP_NEG, nsfw };
         }
         // 1.0.291 (L 2026-11-21: "the send pic saves to the firebase? can it work the same way as the other one did"): like onlinechat, a
         // picture the bot draws is NOT uploaded and NOT written to the database - it lives in this page's memory (a blob: URL) and is
@@ -6776,7 +6792,11 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             let fail = '';
             try {
                 const c = await cmpPicCfg(), thing = kind === 'img' && (opt && typeof opt.thing === 'boolean' ? opt.thing : cmpPicThing(req));
-                const prompt = thing ? `(masterpiece:1.4), (best quality:1.4), ${cmpPicScene(req)}, (no humans:1.5), detailed, anime style` : `${c.char}, ${cmpPicScene(req)}`;
+                // 1.0.445: explicit only with nsfw on AND his words asking (his own message too - her scene softens it)
+                const explicit = kind === 'img' && !thing && c.nsfw && CMP_EXPLICIT_RE.test(req + ' ' + ((opt && opt.ask) || ''));
+                const charP = explicit ? cmpTidy(c.char.replace(CMP_CLOTHING_RE, '')) + ', nude, (explicit:1.2), (perfect anatomy:1.3), (correct proportions:1.3)' : c.char;
+                if (explicit) c.neg = cmpTidy(c.neg.replace(CMP_NUDE_RE, ''));
+                const prompt = thing ? `(masterpiece:1.4), (best quality:1.4), ${cmpPicScene(req)}, (no humans:1.5), detailed, anime style` : `${charP}, ${cmpPicScene(req)}`;
                 if (thing) c.neg = `${c.neg}, 1girl, 1boy, girl, boy, woman, man, person, people, human, face, portrait`;   // the thing alone
                 if (kind === 'anim') {
                     const st = await fetch(`${CMP_ANIM}/animate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, negative: c.neg }) });
@@ -6797,13 +6817,15 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     }
                 } else {
                     const hq = CMP_HQ_RE.test(req);
+                    const sdHdrs = { 'Content-Type': 'application/json' };   // 1.0.445: yuki-api checks the login for explicit
+                    if (__auth.currentUser) { try { sdHdrs.Authorization = 'Bearer ' + await __auth.currentUser.getIdToken(); } catch (_) {} }
                     for (let i = 0; i < count && !run.cancel; i++) {
                         if (i) { window.__dcPicAtt[k] = att.slice(); await update(pendRef, { text: `${say}\n\n${label(i + 1)}` }); }
                         run.ctl = new AbortController();
-                        const res = await fetch(CMP_SD, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: run.ctl.signal,
+                        const res = await fetch(CMP_SD, { method: 'POST', headers: sdHdrs, signal: run.ctl.signal,
                             // 2026-11-23: direct=true lets yuki-api's LLM prompt director vary pose/angle/lighting/aspect per shot and pick
                             // native SDXL settings for NoobAI-XL-v1.1 (or SD 1.5 + 1.5x hires fallback when an SD 1.5 checkpoint is chosen).
-                            body: JSON.stringify({ prompt, negative_prompt: c.neg, model: c.model, direct: true, user_request: req, char_prompt: thing ? '' : c.char, is_thing: thing, hq,
+                            body: JSON.stringify({ prompt, negative_prompt: c.neg, model: c.model, direct: true, user_request: req, char_prompt: thing ? '' : charP, is_thing: thing, is_explicit: explicit, hq,
                                 steps: hq ? 30 : 25, cfg_scale: 7.5, width: hq ? 896 : 512, height: hq ? 1152 : 640,
                                 ...(hq || CMP_PIC.noHr ? {} : { enable_hr: true, hr_scale: 1.5, hr_second_pass_steps: 12, denoising_strength: 0.4 }) }) });
                         // the upscale pass failing (a missing upscaler, out of memory) must not leave pictures broken: once, retry this

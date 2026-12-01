@@ -4,7 +4,7 @@
 <head>
   <script>(function(){try{if(localStorage.getItem("ss-theme")==="light")document.documentElement.classList.add("light");var c=localStorage.getItem("oc-colors");if(c==="burgundy"||c==="gray")document.documentElement.classList.add("c-"+c)}catch(e){}})();</script>  <!-- saved light/dark + colour set (1.6.0) before first paint (2026-10-01) -->
     <meta charset="UTF-8">
-    <meta name="version" content="1.6.23">
+    <meta name="version" content="1.6.24">
     <title>Live Chat</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <!-- 1.6.x PWA (like the console): Safari share -> Add to Home Screen opens full screen -->
@@ -1835,7 +1835,8 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
                 };
                 let data, acts = null;
                 try { data = await sendChat(ctx2); } catch (e) { if (!ctx2) throw e; data = { ok: false, error: String((e && e.message) || e) }; }
-                if (ctx2 && data && data.ok === false) { console.info('[bot-ctx2] server said no, asking the old way:', data.error); data = await sendChat(false); }
+                if (ctx2 && data && data.ok === false && data.fallback) { console.info('[bot-ctx2] server said no, asking the old way:', data.error); data = await sendChat(false); }
+                else if (ctx2 && data && data.ok === false) { throw new Error(data.error || 'unavailable'); }   // 2026-12-01 r6: a network error shows an error, no second send
                 else if (ctx2 && data) { acts = data.actions || null; }
                 if (data.brainNote) console.info('[brain]', data.brainNote);
                 const raw = data.message?.content?.trim() || 'U-um... I\'m not sure what to say...';
@@ -1860,7 +1861,7 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
                 }
                 if (acts && acts.picture && acts.picture.scene) {
                     botTyping.textContent = BOT_NAME + ' drawing...';
-                    await generateBotImage(String(acts.picture.scene), msgKey, { thing: acts.picture.of_you === false });
+                    await generateBotImage(String(acts.picture.scene), msgKey, { thing: acts.picture.of_you === false, ask: question });
                 } else if (!ctx2 && isPersonalQ) {
                     const moodScenes = {
                         happy: '(portrait:1.5), (face focus:1.4), smiling warmly, close-up',
@@ -2099,17 +2100,19 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
 
         async function generateBotImage(userRequest, afterKey = null, opts = {}) {
             const isThing = !!opts.thing;
-            const isExplicit = !isThing && userNsfw && EXPLICIT_REQUEST.test(userRequest);
+            const isExplicit = !isThing && userNsfw && EXPLICIT_REQUEST.test(userRequest + ' ' + (opts.ask || ''));   // r6: Yuki's scene softens his words, so test his own ask too
             const charPrompt = isThing ? '' : buildCharPrompt(isExplicit);
             const negPrompt  = buildNegPrompt(isExplicit);
             const scene = buildScenePrompt(userRequest);
             const prompt = isThing ? scene : `${charPrompt}, ${scene}`;
 
             const hq = HQ_REQUEST.test(userRequest);
+            const sdHdrs = { 'Content-Type': 'application/json' };   // r6: the server allows explicit only for the owner's login
+            if (currentUser) { try { sdHdrs.Authorization = 'Bearer ' + await currentUser.getIdToken(); } catch { } }
             try {
                 const res = await fetch(SD_PROXY, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: sdHdrs,
                     body: JSON.stringify((() => {
                         const m = userSdModel || (isExplicit ? SD_NSFW_MODEL : randModel()); return {
                             prompt, negative_prompt: negPrompt,
