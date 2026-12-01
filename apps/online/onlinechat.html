@@ -4,7 +4,7 @@
 <head>
   <script>(function(){try{if(localStorage.getItem("ss-theme")==="light")document.documentElement.classList.add("light");var c=localStorage.getItem("oc-colors");if(c==="burgundy"||c==="gray")document.documentElement.classList.add("c-"+c)}catch(e){}})();</script>  <!-- saved light/dark + colour set (1.6.0) before first paint (2026-10-01) -->
     <meta charset="UTF-8">
-    <meta name="version" content="1.6.24">
+    <meta name="version" content="1.6.25">
     <title>Live Chat</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <!-- 1.6.x PWA (like the console): Safari share -> Add to Home Screen opens full screen -->
@@ -684,6 +684,13 @@
         }
         #mic-btn.unavailable { opacity: 0.4; }
         @keyframes micpulse { 50% { transform: scale(1.08); } }
+        /* 1.6.25 hands-free state on the mic button: green = listening, amber = waiting, blue = reading the reply, dashed amber = tap to resume */
+        #mic-btn.hf-listen { background: #1f9d55; border-color: #2ecc71; color: #fff; animation: hfpulse 1.4s ease-in-out infinite; }
+        #mic-btn.hf-wait { background: #b7791f; border-color: #f6ad55; color: #fff; }
+        #mic-btn.hf-tap { background: #b7791f; border-color: #f6ad55; color: #fff; outline: 2px dashed #f6ad55; outline-offset: 2px; }
+        #mic-btn.hf-speak { background: #2b6cb0; border-color: #63b3ed; color: #fff; }
+        @keyframes hfpulse { 50% { box-shadow: 0 0 0 5px rgba(46, 204, 113, .35); } }
+        @media (prefers-reduced-motion: reduce) { #mic-btn.hf-listen { animation: none; } }
         #voice-interim {
             font-size: var(--fs-small);
             color: var(--muted);
@@ -2718,7 +2725,7 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
         const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } };
         const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { } };
         const VS = {
-            speak: lsGet('vc_speak', '1') === '1', handsfree: lsGet('vc_handsfree', '0') === '1',
+            speak: lsGet('vc_speak', '1') === '1', handsfree: false,   // 1.6.25: hands-free is per visit (iOS needs a tap to start the mic + audio)
             collapsed: lsGet('vc_collapsed', '0') === '1', avatarKey: null, av: null,
             audio: null, actx: null, analyser: null, unlocked: false, gen: 0, speaking: false, stopCb: null,
             kokoroDenied: false, loadId: 0, rec: null, listening: false, recErr: null, awaiting: false,
@@ -2877,7 +2884,9 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
             stopSpeaking();
             const gen = VS.gen, clean = speakable(text);
             const m = MOOD_EXPR[mood] || ['neutral', 1]; setExpr(m[0], m[1]);
-            if (!clean) return;
+            const hf = window.__ocHF;
+            if (!clean) { if (hf && hf.on) hf.afterReply(); return; }
+            if (hf && hf.on) hf.speaking();     // 1.6.25: hands-free closes its mic while the reply is read
             VS.speaking = true; stopListening();
             ensureAudio();
             let ok = await kokoroSay(clean, gen);
@@ -2886,7 +2895,7 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
             if (gen !== VS.gen) return;
             VS.speaking = false;
             setTimeout(() => { if (!VS.speaking) setExpr('neutral', 1); }, 1800);
-            if (VS.handsfree && VS.heardLast) startListening(true);   // conversation loop (stops after a silent turn)
+            if (hf && hf.on) hf.afterReply();   // 1.6.25: hands-free loop - listen again after the reply is read
         }
         // FLOPPY POPUP: only while Floppy is the avatar, at most once per 10 min, never while you are typing; never blocks
         // the chat (a small corner card, both buttons just close it). Pure joke, nothing is saved anywhere.
@@ -2913,7 +2922,7 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
             VS.awaiting = false;
             setTimeout(floppyPopup, 2500);
             const m = MOOD_EXPR[msg.mood] || ['neutral', 1];
-            if (!VS.speak) { setExpr(m[0], m[1]); setTimeout(() => setExpr('neutral', 1), 2500); return; }
+            if (!VS.speak) { setExpr(m[0], m[1]); setTimeout(() => setExpr('neutral', 1), 2500); const hf = window.__ocHF; if (hf && hf.on) hf.afterReply(); return; }
             speakReply(msg.text || '', msg.mood);
         }
 
@@ -2973,6 +2982,8 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
         }
         micBtn.addEventListener('click', () => {
             ensureAudio();
+            const hf = window.__ocHF;
+            if (hf && hf.on) { hf.cutIn(); return; }   // 1.6.25: with hands-free on, the mic button = cut in and talk
             if (VS.listening) { stopListening(); return; }
             startListening(false);
         });
@@ -2982,17 +2993,248 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
         const speakBtn = $v('speak-toggle'), hfBtn = $v('handsfree-toggle'), colBtn = $v('av-collapse');
         function paintToggles() {
             speakBtn.classList.toggle('on', VS.speak); speakBtn.textContent = VS.speak ? '🔊 Speak' : '🔈 Muted';
-            hfBtn.classList.toggle('on', VS.handsfree);
+            hfBtn.classList.toggle('on', !!(window.__ocHF && window.__ocHF.on));
             avPane.classList.toggle('collapsed', VS.collapsed); mainEl.classList.toggle('av-hidden', VS.collapsed); colBtn.classList.toggle('on', !VS.collapsed); colBtn.textContent = '👤 Avatar';
         }
         speakBtn.addEventListener('click', () => { ensureAudio(); VS.speak = !VS.speak; lsSet('vc_speak', VS.speak ? '1' : '0'); if (!VS.speak) stopSpeaking(); paintToggles(); });
-        hfBtn.addEventListener('click', () => { VS.handsfree = !VS.handsfree; lsSet('vc_handsfree', VS.handsfree ? '1' : '0'); paintToggles();
-            if (VS.handsfree) vStatus(micState() === 'ok' ? 'Hands-free: after each reply it listens again. Tap 🎤 to start.' : 'Hands-free needs the mic, which isn\'t available here.', micState() !== 'ok', 7000); });
+        hfBtn.addEventListener('click', () => { ensureAudio(); window.__ocHF.toggle(); });   // 1.6.25: a real hands-free loop (below), started inside this tap
         colBtn.addEventListener('click', () => {
             VS.collapsed = !VS.collapsed; lsSet('vc_collapsed', VS.collapsed ? '1' : '0'); paintToggles();
             if (VS.av) { if (VS.collapsed) VS.av.stop(); else { fitAvatar(); VS.av.start(); } }
         });
         paintToggles();
+
+        // ---- HANDS-FREE (1.6.25, 2026-12-01, L: "port the console's record-and-transcribe hands-free into onlinechat") ----
+        // Ported from the console (1.0.413-1.0.443). Tap 🔁 Hands-free: listen -> ~1.5 s of quiet = send -> the reply is read aloud ->
+        // listen again. Speech mode = the browser's own recognition (desktop Chrome/Edge, Android); record mode = MediaRecorder + level
+        // meter, the clip goes to se's whisper (api.luissolutions.us/stt, transcribe only, nothing stored, login token required) and only
+        // the words are sent. iPhone/iPad always record (Safari's recognition re-asks every start and dies once the page plays audio);
+        // speech mode falls back to record after 2 failures. The mic stream + meter open ONCE per session (Safari asks on every
+        // getUserMedia). Phone audio is taken (audioSession play-and-record) only while hands-free is on and handed back when it stops
+        // or the page is hidden. Voice commands: "stop" / "pause" / "hands free off", "cancel", "mute for 10 minutes". Off by itself
+        // after 30 min with nothing said. Whisper's silence words ("thank you", "you", "Sssss") are dropped.
+        {
+            const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+            const canRec = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+            const STT_URL = 'https://api.luissolutions.us/stt';
+            const HF = window.__ocHF = { on: false, state: 'off', mode: 'record', srFails: 0, sr: null, rec: null, stream: null, ctx: null, an: null,
+                wl: null, gen: 0, waitSince: 0, lastReal: 0, muteUntil: 0, muteT: 0, backAt: 0, tapWait: null };
+            const show = (state, msg) => {
+                HF.state = state;
+                for (const k of ['listen', 'wait', 'speak', 'tap']) micBtn.classList.toggle('hf-' + k, HF.on && state === k);
+                hfBtn.classList.toggle('on', HF.on); VS.handsfree = HF.on;
+                micBtn.title = HF.on ? 'Hands-free is on - tap to cut in and talk' : 'Talk';
+                if (msg !== undefined) vStatus(msg ? '🔁 ' + msg : '', state === 'tap', HF.on ? 0 : 6000);
+            };
+            const setPlayRec = () => { try { if (navigator.audioSession && navigator.audioSession.type !== 'play-and-record') navigator.audioSession.type = 'play-and-record'; } catch { } };
+            const giveBack = () => { try { if (navigator.audioSession && navigator.audioSession.type !== 'auto') navigator.audioSession.type = 'auto'; } catch { } };
+            async function wake() { try { if (navigator.wakeLock && !HF.wl) { HF.wl = await navigator.wakeLock.request('screen'); HF.wl.addEventListener('release', () => { HF.wl = null; }); } } catch { } }
+            function unwake() { try { HF.wl && HF.wl.release(); } catch { } HF.wl = null; }
+            function closeMic() {
+                HF.gen++;
+                try { HF.sr && HF.sr.abort(); } catch { } HF.sr = null;
+                try { if (HF.rec && HF.rec.state === 'recording') { HF.rec._drop = true; HF.rec.stop(); } } catch { } HF.rec = null;
+                interimEl.textContent = '';
+            }
+            function releaseMic() { try { HF.stream && HF.stream.getTracks().forEach(t => t.stop()); } catch { } try { HF.ctx && HF.ctx.close(); } catch { } HF.stream = HF.ctx = HF.an = null; }
+            function stopAll(msg) {
+                closeMic(); if (HF.tapWait) { document.removeEventListener('pointerdown', HF.tapWait, true); HF.tapWait = null; }
+                clearTimeout(HF.muteT); HF.muteUntil = 0; releaseMic(); HF.on = false; unwake(); giveBack(); show('off', msg || '');
+            }
+            const norm = s => String(s || '').toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim();
+            const GHOST = /^(thank you( so much| very much)?|thanks( for watching)?|thank you for watching|please subscribe|you|bye|the end|um+|uh+|hm+|oh|so)$/;
+            const HISS = /^(.)\1{4,}$/;
+            const noise = n => !n || n.length < 2 || GHOST.test(n) || HISS.test(n.replace(/\s+/g, ''));
+            const NUMW = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, 'forty five': 45, sixty: 60, ninety: 90 };
+            function muteAsk(text) {
+                const t = String(text || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+                if (t.split(' ').length > 8 || /\b(music|song|video|movie|timer|alarm|tv|sonos)\b/.test(t)) return 0;
+                if (/\b(half an hour|half hour)\b/.test(t) && /\b(mute|quiet|silen\w*|hush|stop listening|pause|be still)\b/.test(t)) return 30 * 60000;
+                const m = t.match(/\b(?:mute|quiet|silen\w*|hush|stop listening|pause|don ?t listen)\b.*?\b(\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty five|forty|sixty|ninety)\s*(sec\w*|min\w*|hours?|hrs?)\b/);
+                if (!m) return 0;
+                const v = /^\d+$/.test(m[1]) ? +m[1] : NUMW[m[1]] || 0, u = m[2];
+                return Math.min(v * (/^sec/.test(u) ? 1000 : /^h/.test(u) ? 3600000 : 60000), 4 * 3600000);
+            }
+            function muteFor(ms) {
+                clearTimeout(HF.muteT); closeMic(); HF.muteUntil = Date.now() + ms; HF.lastReal = Math.max(HF.lastReal || 0, HF.muteUntil);
+                const until = new Date(HF.muteUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                show('listen', '🔇 mic muted until ' + until + ' - tap 🔁 Hands-free to turn it off');
+                HF.muteT = setTimeout(() => { HF.muteUntil = 0; if (HF.on) listen(); }, ms);
+            }
+            function heard(text) {
+                const n = norm(text);
+                if (noise(n)) return listen();
+                const mms = muteAsk(text); if (mms) return muteFor(mms);
+                if (/^(stop|pause|hands free off|handsfree off|stop listening|turn off hands free)$/.test(n)) return stopAll('hands-free off');
+                if (/^(cancel|never mind|nevermind|scratch that)$/.test(n)) { show('listen', 'dropped'); return listen(); }
+                HF.lastReal = Date.now(); HF.waitSince = Date.now();
+                show('wait', '⏳ sent: "' + String(text).trim().slice(0, 60) + '" - waiting for the reply…');
+                submitVoice(String(text).trim());
+            }
+            function listen() {
+                if (!HF.on || document.hidden) return;
+                if (HF.muteUntil && Date.now() < HF.muteUntil) return;
+                closeMic(); const g = HF.gen;
+                if (HF.mode === 'speech' && SR) return listenSpeech(g);
+                if (canRec) return listenRecord(g);
+                stopAll('this browser has no microphone access');
+            }
+            function listenSpeech(g) {
+                let sr; try { sr = new SR(); } catch { HF.mode = 'record'; return listen(); }
+                HF.sr = sr; sr.lang = /^en/i.test(navigator.language || '') ? navigator.language : 'en-US'; sr.continuous = true; sr.interimResults = true;
+                let finalT = '', interim = '', last = 0, started = false, timer = null, done = false;
+                const finish = () => { if (done || g !== HF.gen) return; done = true; clearInterval(timer); try { sr.stop(); } catch { } interimEl.textContent = ''; heard((finalT + ' ' + interim).trim()); };
+                sr.onstart = () => { started = true; HF.srFails = 0; show('listen', '🎙️ listening… talk, then pause'); };
+                sr.onresult = ev => { interim = ''; for (let i = ev.resultIndex; i < ev.results.length; i++) { const r = ev.results[i]; if (r.isFinal) finalT += ' ' + r[0].transcript; else interim += r[0].transcript; }
+                    last = Date.now(); interimEl.textContent = (finalT + ' ' + interim).trim(); };
+                sr.onerror = ev => { if (g !== HF.gen) return; if (ev.error === 'no-speech' || ev.error === 'aborted') return;
+                    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') { if (canRec) { HF.mode = 'record'; return; } return stopAll(REC_ERR[ev.error]); }
+                    HF.srFails++; if (HF.srFails >= 2 && canRec) HF.mode = 'record'; };
+                sr.onend = () => { clearInterval(timer); if (g !== HF.gen || done) return;
+                    if ((finalT + interim).trim()) return finish();
+                    if (!started) { HF.srFails++; if (HF.srFails >= 2 && canRec) HF.mode = 'record'; }
+                    setTimeout(() => { if (g === HF.gen) listen(); }, started ? 150 : 600); };
+                const t0 = Date.now();
+                timer = setInterval(() => { if (g !== HF.gen) { clearInterval(timer); return; }   // a closed session's timer must not restart the mic (found in the 12-01 test: listen() every 200 ms)
+                    if (last && Date.now() - last > 1500) finish();
+                    else if (!started && Date.now() - t0 > 3000) { HF.srFails++; if (HF.srFails >= 2 && canRec) { HF.mode = 'record'; show('listen', 'browser speech will not start - recording instead'); listen(); } } }, 200);
+                try { sr.start(); } catch { HF.srFails++; if (canRec) HF.mode = 'record'; setTimeout(listen, 300); }
+            }
+            function attachMeter(stream) {
+                try { HF.ctx && HF.ctx.state !== 'closed' && HF.ctx.close(); } catch { }
+                HF.ctx = HF.an = null;
+                try {
+                    HF.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                    HF.an = HF.ctx.createAnalyser(); HF.an.fftSize = 1024;
+                    HF.ctx.createMediaStreamSource(stream).connect(HF.an);
+                    const myCtx = HF.ctx;
+                    myCtx.onstatechange = () => {
+                        if (HF.ctx !== myCtx || !HF.on || HF.state !== 'listen' || document.hidden) return;
+                        if (myCtx.state === 'interrupted' || myCtx.state === 'suspended') {
+                            Promise.resolve(myCtx.resume()).catch(() => { });
+                            setTimeout(() => { if (HF.ctx === myCtx && HF.on && HF.state === 'listen' && myCtx.state !== 'running') armTap(); }, 600);
+                        }
+                    };
+                } catch { HF.ctx = HF.an = null; }
+            }
+            async function micStream() {
+                setPlayRec();
+                if (HF.stream && HF.stream.getAudioTracks().some(t => t.readyState === 'live')) {
+                    if (!HF.ctx || HF.ctx.state === 'closed') attachMeter(HF.stream);
+                    return HF.stream;
+                }
+                HF.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+                const myStream = HF.stream;
+                for (const tr of myStream.getAudioTracks()) tr.onended = () => {
+                    if (HF.stream !== myStream || !HF.on || document.hidden) return;
+                    HF.stream = null;
+                    if (HF.state === 'listen') armTap(); else HF.backAt = Date.now();
+                };
+                attachMeter(myStream);
+                return HF.stream;
+            }
+            // coming back to the page (or after a phone call / Siri), iOS may hold the mic or meter until a tap: one tap anywhere resumes
+            function armTap() {
+                closeMic();
+                show('tap', '👆 tap anywhere to resume hands-free');
+                const go = () => { document.removeEventListener('pointerdown', go, true); HF.tapWait = null; HF.backAt = 0;
+                    if (!HF.on) return;
+                    setPlayRec();
+                    if (HF.stream && HF.stream.getAudioTracks().some(t => t.readyState === 'live') && (!HF.ctx || HF.ctx.state !== 'running')) attachMeter(HF.stream);
+                    Promise.resolve(HF.ctx && HF.ctx.state !== 'closed' && HF.ctx.resume()).catch(() => { }).finally(() => { if (HF.on) listen(); }); };
+                if (HF.tapWait) document.removeEventListener('pointerdown', HF.tapWait, true);
+                HF.tapWait = go; document.addEventListener('pointerdown', go, true);
+            }
+            async function listenRecord(g) {
+                if (!currentUser) return stopAll('hands-free recording needs you signed in (se turns your words into text)');
+                let stream;
+                const back = HF.backAt && Date.now() - HF.backAt < 20000;
+                try { stream = await (back ? Promise.race([micStream(), new Promise((_, no) => setTimeout(() => no(Object.assign(new Error('mic waits for a tap'), { name: 'NeedTap' })), 2500))]) : micStream()); }
+                catch (e) { if (g !== HF.gen) return; if (back || e.name === 'NeedTap') return armTap();
+                    return stopAll('microphone: ' + (e.name === 'NotAllowedError' ? 'allow the mic for this site (Safari: aA → Website Settings → Microphone → Allow)' : (e.message || e))); }
+                if (g !== HF.gen) return;
+                if (!HF.ctx || HF.ctx.state === 'closed' || HF.ctx.state === 'interrupted') attachMeter(stream);
+                try { if (HF.ctx && HF.ctx.state !== 'running') await Promise.race([HF.ctx.resume(), new Promise(r => setTimeout(r, 400))]); } catch { }
+                if (g !== HF.gen) return;
+                if (HF.ctx && HF.ctx.state !== 'running') {
+                    attachMeter(stream);
+                    try { if (HF.ctx && HF.ctx.state !== 'running') await Promise.race([HF.ctx.resume(), new Promise(r => setTimeout(r, 400))]); } catch { }
+                    if (g !== HF.gen) return;
+                }
+                if (HF.ctx && HF.ctx.state !== 'running') return armTap();
+                HF.backAt = 0;
+                const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
+                const parts = []; let timer = null, spoke = false; const t0 = Date.now();
+                let rec; try { rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch (e) { return stopAll('recorder: ' + (e.message || e)); }
+                HF.rec = rec;
+                rec.ondataavailable = ev => { if (ev.data && ev.data.size) parts.push(ev.data); };
+                rec.onerror = () => { clearInterval(timer); clearTimeout(timer); if (!rec._drop && g === HF.gen && HF.on) armTap(); };
+                rec.onstop = () => { clearInterval(timer); clearTimeout(timer);
+                    if (rec._drop || g !== HF.gen) return;
+                    if (!spoke || !parts.length) return listen();
+                    const type = (rec.mimeType || mime || 'audio/webm').split(';')[0];
+                    toText(g, new Blob(parts, { type }), type); };
+                const an = HF.an;
+                if (an) {
+                    const buf = new Float32Array(an.fftSize); let floor = 0.01, quietSince = 0, loudMs = 0, calN = 0;
+                    timer = setInterval(() => {
+                        an.getFloatTimeDomainData(buf); let sum = 0; for (const v of buf) sum += v * v; const rms = Math.sqrt(sum / buf.length), el = Date.now() - t0;
+                        if (el < 350) { floor = calN++ ? (floor * 0.7 + rms * 0.3) : rms; return; }
+                        const thr = Math.max(0.022, Math.min(0.12, floor * 2.2)), loud = rms > thr;
+                        if (!spoke) {
+                            if (loud) { loudMs += 100; if (loudMs >= 300) { spoke = true; quietSince = 0; show('listen', '🎙️ hearing you…'); } }
+                            else { loudMs = 0; floor = floor * 0.92 + rms * 0.08; }
+                        } else {
+                            if (loud) quietSince = 0;
+                            else { if (!quietSince) quietSince = Date.now(); if (rms < floor * 1.4) floor = floor * 0.97 + rms * 0.03; }
+                        }
+                        if ((spoke && quietSince && Date.now() - quietSince > 1500) || el > 120000 || (!spoke && el > 30000)) { if (rec.state === 'recording') rec.stop(); }
+                    }, 100);
+                } else { spoke = true; timer = setTimeout(() => { if (rec.state === 'recording') rec.stop(); }, 15000); }
+                rec.start(250); show('listen', '🎙️ listening… talk, then pause');
+            }
+            async function toText(g, blob, type) {
+                HF.waitSince = Date.now();
+                show('wait', '📝 turning your words into text…');
+                let text = null;
+                try {
+                    const tok = currentUser ? await currentUser.getIdToken() : '';
+                    if (tok) { const r = await fetch(STT_URL, { method: 'POST', headers: { 'Content-Type': type, 'X-Firebase-Token': tok }, body: blob });
+                        const j = await r.json().catch(() => ({})); if (r.ok) text = String(j.text || '').trim(); else show('wait', 'speech-to-text said ' + (j.error || r.status)); }
+                } catch (e) { show('wait', 'speech-to-text unreachable: ' + (e.message || e)); }
+                blob = null;
+                if (g !== HF.gen || !HF.on) return;
+                if (text === null) { setTimeout(() => { if (g === HF.gen && HF.on) listen(); }, 2500); return; }   // se down: say so, keep listening
+                if (!text || /^\[?(blank_audio|silence|no speech)\]?$/i.test(text) || noise(norm(text))) return listen();
+                messageInput.value = text; growInput();
+                show('wait', '✍️ "' + text.slice(0, 60) + '" - sending in 1 s…');
+                setTimeout(() => { if (g !== HF.gen || !HF.on) return; heard(text); }, 1000);
+            }
+            HF.speaking = () => { closeMic(); show('speak', '🔊 reading the reply - tap 🎤 to cut in'); };
+            HF.afterReply = () => { if (HF.on) setTimeout(() => { if (HF.on && HF.state !== 'listen') listen(); }, 300); };
+            HF.cutIn = () => { stopSpeaking(); listen(); };
+            HF.toggle = () => {
+                if (HF.on) return stopAll('hands-free off');
+                if (chatMode !== 'internal') { vStatus('Hands-free talks to the AI - switch to the 🤖 AI Chat tab first.', true, 8000); return; }
+                if (!canRec && !SR) { vStatus('Voice input is not available in this browser.', true, 8000); return; }
+                HF.mode = (SR && !IOS) ? 'speech' : (canRec ? 'record' : 'speech');
+                if (HF.mode === 'record' && !currentUser) { vStatus('Sign in first - hands-free recording uses your login to turn speech into text.', true, 8000); return; }
+                stopListening(); stopSpeaking();
+                setPlayRec(); HF.on = true; HF.srFails = 0; HF.lastReal = Date.now(); clearTimeout(HF.muteT); HF.muteUntil = 0; wake();
+                show('listen', 'hands-free on - talk, pause to send. "Stop" ends it, "mute for 10 minutes" rests the mic.');
+                listen();
+            };
+            setInterval(() => {
+                if (!HF.on) return;
+                if (HF.state === 'wait' && HF.waitSince && Date.now() - HF.waitSince > 4 * 60 * 1000) listen();   // no reply in 4 min: listen again
+                if (HF.state !== 'speak' && HF.lastReal && Date.now() - HF.lastReal > 30 * 60 * 1000) stopAll('hands-free turned itself off - 30 min with nothing said');
+            }, 1000);
+            const hfBack = () => { if (!HF.on) return; HF.backAt = Date.now(); wake(); if (HF.state !== 'speak' && HF.state !== 'wait') listen(); };
+            document.addEventListener('visibilitychange', () => { if (!HF.on) return;
+                if (document.hidden) { closeMic(); releaseMic(); giveBack(); show('listen', 'paused (page hidden)'); }
+                else { setPlayRec(); hfBack(); } });
+            window.addEventListener('pageshow', e => { if (e.persisted) hfBack(); });
+        }
 
         // ---- the avatar ----
         function fitAvatar() {
