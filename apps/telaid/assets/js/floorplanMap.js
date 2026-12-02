@@ -685,10 +685,11 @@ export function mountRadarMap(root, opts = {}) {
           <button type="button" data-da="move">&#128205; ${d.x != null ? "Move" : "Place on this map"}</button>
           ${d.x != null ? '<button type="button" data-da="unplace">Remove from this map</button>' : ""}
           <span class="muted" id="rm-upState"></span></div>`}`;
-      const box = $("photos"), imgs = (r.images || []).filter(im => im && im.url);
+      const box = $("photos"), imgs = (Array.isArray(r.images) ? r.images : Object.values(r.images || {})).filter(im => im && im.url);
       box.innerHTML = imgs.length ? imgs.map((im, k) => `<a href="#" role="button" data-k="${k}"><img alt="" src="${esc(im.url)}" /></a>`).join("") : '<span class="muted">No photos yet.</span>';
       box.onclick = e => { const a = e.target.closest("a[data-k]"); if (!a) return; e.preventDefault();
-        openPhotoViewer(imgs.map(im => ({ name: String(im.path || "").split("/").pop() || "photo", url: im.url })), Number(a.dataset.k), {}); };
+        openPhotoViewer(imgs.map(im => ({ name: String(im.path || "").split("/").pop() || "photo", url: im.url, path: im.path || "" })), Number(a.dataset.k),
+          ro ? {} : { onDelete: v => delDevPhoto(d, v) }); };
       if (!ro) {
         const fi = $("addDevPhoto"); if (fi) fi.onchange = e => addDevPhoto(d, e.target.files[0]);
         $("dnote").onchange = e => devWrite(d, { punchNote: e.target.value.trim() || null });
@@ -713,6 +714,20 @@ export function mountRadarMap(root, opts = {}) {
         const url = await getDownloadURL(it);
         await set(ref(database, devPath(d.listId, d.rowId) + "/images"), [...(r.images || []), { url, path: it.fullPath, note: "" }]);
       } catch (e) { if (st) st.textContent = ""; alert("Upload failed: " + (e.code || e.message || e)); }
+    }
+    async function delDevPhoto(d, v) {
+      if (!OWNER || RO()) throw new Error("Shared copy - read-only.");
+      if (v.path) {
+        try { await deletePhoto(storageRef(storage, v.path)); }
+        catch (e) { if (e?.code !== "storage/object-not-found") throw e; }
+      }
+      const cur = (LISTS[d.listId] && LISTS[d.listId][d.rowId]) || d.r || {};
+      const list = (Array.isArray(cur.images) ? cur.images : Object.values(cur.images || {})).filter(im => im && im.url);
+      const idx = list.findIndex(im => (v.path && im.path === v.path) || im.url === v.url);
+      if (idx >= 0) list.splice(idx, 1);
+      const next = list.length ? list : null;
+      await set(ref(database, devPath(d.listId, d.rowId) + "/images"), next);
+      cur.images = next;
     }
     // PLACE: pick a device (drawer, or Move on its card), then tap its spot on the map showing
     function startPlace(listId, rowId) {
