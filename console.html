@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.450"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.451"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -6151,7 +6151,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 // 8-12 min); no ts on the update so the companion never reads it aloud.
                 if (t && t.s === 'D' && t.pending && t.local && !t.jobId && !t.pic && !DC.pendWatch[k]) {
                     DC.pendWatch[k] = true;
-                    setTimeout(async () => { const cur = (DC.chatTurns || {})[k];
+                    setTimeout(async () => { let cur = null;   // 1.0.451 (Carbon review 2026-12-03): was the CACHED turn - a phone waking from sleep runs this timer before the cache catches up and could write "never came back" over a reply that had arrived, or bring back a deleted turn. Read the database; no answer (offline) = write nothing.
+                        try { cur = (await get(ref(database, `${DC.base}/chat/turns/${k}`))).val(); } catch (_) { cur = null; }
                         if (cur && cur.pending && !cur.jobId) { try { await update(ref(database, `${DC.base}/chat/turns/${k}`), { text: "⚠ This reply never came back (the connection dropped while the bot was thinking). Ask again.", pending: null, err: true }); } catch (_) {} }
                         delete DC.pendWatch[k]; }, Math.max(2000, 300000 - (Date.now() - (t.ts || Date.now()))));
                     continue;
@@ -8691,7 +8692,13 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     if (!editingInside || forceApply) {
                         // land it at a word boundary: splicing while a word is half-typed is where a keystroke and the splice can collide.
                         // If he is mid-word right now, the apply waits for his next separator or 450 ms of quiet (Send never waits).
-                        const land = () => { applyRewrite(out, text, at, tailEnd); enhLog('rewritten', (Date.now() - t0) + ' ms · ' + text.split(/\s+/).length + ' words · ' + text.trim().slice(0, 70) + ' → ' + out.trim().slice(0, 70)); };
+                        const land = () => {
+                            // 1.0.451 (L 2026-12-03, iOS "Undo Typing" box freeze; Carbon review): a rewrite asked for a second or two ago used to be
+                            // spliced into the box whenever it came back - also while a system alert sat over the page or the box had lost focus.
+                            // Now it lands by itself only while he is IN the box on a visible, focused page; otherwise it waits as the chip.
+                            if (!forceApply && (document.activeElement !== ta || document.hidden || !document.hasFocus())) {
+                                ghost._sugg = { out, prev: text, at, end: tailEnd }; chip('ready', `<b>✨</b>rewrite ready<span class="k">⇥ Tab</span>`, 0); enhLog('rewrite ready (box not focused)'); return; }
+                            applyRewrite(out, text, at, tailEnd); enhLog('rewritten', (Date.now() - t0) + ' ms · ' + text.split(/\s+/).length + ' words · ' + text.trim().slice(0, 70) + ' → ' + out.trim().slice(0, 70)); };
                         const midWord = !forceApply && (dictating() || (Date.now() - lastInputAt < 400 && /[A-Za-z0-9']$/.test(ta.value.slice(0, ta.selectionStart))));
                         if (midWord) { deferredApply = land; clearTimeout(deferredTimer); deferredTimer = setTimeout(() => { if (deferredApply === land) { deferredApply = null; land(); } }, 450); }
                         else land();
@@ -8725,13 +8732,15 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const warm = () => { if (!ollamaOk()) return; const now = Date.now(); if (now - warmedAt < 600000) return; warmedAt = now;
                 ollamaFetch({ model: LIVE_MODEL, stream: false, keep_alive: '30m', options: { num_ctx: 4096, num_predict: 1 }, messages: [{ role: 'user', content: 'ok' }] }).catch(() => {}); };
             ta.addEventListener('focus', () => { if (on()) warm(); });
+            // 1.0.451: leaving the box (another field, the app switcher, a system sheet) drops what was only scheduled - nothing may edit a box he is not in
+            ta.addEventListener('blur', () => { clearTimeout(timer); clearTimeout(deferredTimer); deferredApply = null; });
             ta.addEventListener('input', e => {
                 clearTimeout(timer);
                 if (!ta.value) { hideGhost(); lastRewrite = null; stable = 0; lastSrc = ''; dictatedDraft = false; delete ta.dataset.hfVoice; if (ctl) ctl.abort(); return; }
                 // 1.0.450 (L 2026-12-03, the iOS "Undo Typing" box): an undo or redo is not typing. Before this, every undo scheduled a new
                 // rewrite 0.7 s later, so the model's fix landed again on top of what he had just undone. Now: nothing is scheduled, a
                 // request in flight is dropped, and a ready suggestion chip goes away.
-                if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') { if (ctl && !flushing) { try { ctl.abort(); } catch (_) {} } if (ghost.dataset.kind === 'ready' && !ghost.hidden) hideGhost(); return; }
+                if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') { if (ctl && !flushing) { try { ctl.abort(); } catch (_) {} } clearTimeout(deferredTimer); deferredApply = null; clearTimeout(applyRewrite._learn); stable = 0; if (ghost.dataset.kind === 'ready' && !ghost.hidden) hideGhost(); return; }
                 if (ta.value.length === 1 && on() && !dictating()) warm();
                 if (ta.selectionStart < stable) stable = 0;                                     // he went back to edit rewritten text: start over from the top
                 if (ghost.dataset.kind === 'ready' && !ghost.hidden) hideGhost();
