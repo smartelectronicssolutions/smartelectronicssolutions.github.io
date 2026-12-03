@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.448"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.449"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -4673,6 +4673,49 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             DC.chipGoneTab = null; clearTimeout(DC.aimT);
             DC.aimT = setTimeout(() => { const lg = $('#dc-chat-log'); if (!lg) return; updateLatestPill(lg, newestFirst()); aimUnreadPill(lg, DC.unseenLeft); }, 1700);
         }
+        // 1.0.449 PEOPLE-PANE NAV (L 2026-12-03 "the same latest last next buttons ... on every chat in the console that could use
+        // it"): every chat that is not the main one (member DMs, groups, Campfire, Site visitors, Biz bot, Digest bot, Read Mail)
+        // is drawn in #dc-peer-log, so ONE more set of the three buttons covers them all. Self-contained on purpose: the main
+        // chat's buttons above are untouched. ⤒ = previous message, ⇊/⇈ = latest, ⤓ = next message; each shows only when it can move.
+        (function wirePeerNav() {
+            const host = document.getElementById('dc-console'); if (!host) return;
+            const nav = document.createElement('div'); nav.id = 'dc-peer-nav'; nav.className = 'dc-nav';
+            nav.innerHTML = '<button type="button" data-n="up" title="previous message" aria-label="previous message">⤒</button>'
+                + '<button type="button" data-n="latest" class="dc-nav-latest" title="latest message" aria-label="latest message">⇊</button>'
+                + '<button type="button" data-n="down" title="next message" aria-label="next message">⤓</button>';
+            host.appendChild(nav);
+            const btn = n => nav.querySelector('[data-n="' + n + '"]');
+            const getLog = () => { const l = document.getElementById('dc-peer-log'); return l && !l.hidden && l.getClientRects().length ? l : null; };
+            const nfOn = () => { const pp = document.getElementById('dc-peer'); return !!(pp && pp.classList.contains('nf')); };
+            let raf = 0, seen = null;
+            const check = () => { raf = 0; const log = getLog();
+                if (!log) { ['up', 'latest', 'down'].forEach(n => btn(n).classList.remove('show')); return; }
+                if (seen !== log) { seen = log; try { new ResizeObserver(queue).observe(log); } catch (_) {} }
+                const lr = log.getBoundingClientRect(), ok = lr.height > 0, nf = nfOn();
+                const canUp = ok && log.scrollTop > 40, canDown = ok && log.scrollTop + log.clientHeight < log.scrollHeight - 40;
+                const away = nf ? log.scrollTop > 160 : (log.scrollHeight - log.scrollTop - log.clientHeight) > 160;
+                const canLatest = ok && away && log.scrollHeight > log.clientHeight + 200;
+                if (canUp || canDown || canLatest) { nav.style.right = Math.max(10, window.innerWidth - lr.right + 12) + 'px'; nav.style.bottom = Math.max(10, window.innerHeight - lr.bottom + 12) + 'px'; }
+                btn('up').classList.toggle('show', canUp); btn('down').classList.toggle('show', canDown);
+                btn('latest').textContent = nf ? '⇈' : '⇊'; btn('latest').classList.toggle('show', canLatest); };
+            const queue = () => { if (!raf) raf = requestAnimationFrame(check); };
+            // the log is created later and is swapped between chats: listen at the document (scroll does not bubble - capture it)
+            document.addEventListener('scroll', e => { if (e.target && e.target.id === 'dc-peer-log') queue(); }, true);
+            window.addEventListener('resize', queue, { passive: true });
+            document.addEventListener('click', () => setTimeout(queue, 350), true);     // a chat opened / closed / a new message drawn
+            setInterval(() => { if (getLog() || nav.querySelector('.show')) queue(); }, 1500);   // messages that arrive while it is open
+            // a message = a bubble; the bot, mail and Campfire chats draw theirs without data-k, so fall back to the bubble class, then to the log's own children
+            const bubbles = log => { let els = Array.from(log.querySelectorAll('[data-k]')); if (!els.length) els = Array.from(log.querySelectorAll('.dc-bub'));
+                if (!els.length) els = Array.from(log.children); return els.filter(el => el.getClientRects().length && !el.classList.contains('dc-skel')); };
+            const goto = (log, el) => { log.scrollTop += el.getBoundingClientRect().top - log.getBoundingClientRect().top - 6; };
+            nav.addEventListener('mousedown', e => e.preventDefault());                    // keep the keyboard up (same reason as the main chat's buttons)
+            nav.addEventListener('click', e => { const b = e.target.closest('button'); const log = getLog(); if (!b || !log) return;
+                e.stopPropagation(); const top = log.getBoundingClientRect().top, bs = bubbles(log);
+                if (b.dataset.n === 'up') { let t = null; for (const el of bs) { if (el.getBoundingClientRect().top < top - 8) t = el; else break; } if (t) goto(log, t); else log.scrollTop = 0; }
+                else if (b.dataset.n === 'down') { const t = bs.find(el => el.getBoundingClientRect().top > top + 8); if (t) goto(log, t); else log.scrollTop = log.scrollHeight; }
+                else { const nf = nfOn(), force = () => { const l = getLog(); if (l) l.scrollTop = nf ? 0 : l.scrollHeight; }; force(); [120, 300, 600].forEach(ms => setTimeout(force, ms)); }
+                setTimeout(queue, 60); });
+        })();
         // ⤓ LATEST pill (2026-09-24): whenever the log is scrolled away from its newest end, a small pill
         // floats over the chat; one tap snaps to the latest message. Works whatever left you mid-thread.
         function updateLatestPill(log, nf) {
