@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.452"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.453"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -634,6 +634,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         .dc-bub a { overflow-wrap: anywhere; word-break: break-all; }   /* a pasted long link used to push the bubble past the pane (L 2026-09-28); break-word alone doesn't shrink the min width */
         .dc-bub .dc-wait { font-style: normal; font-family: monospace; font-size: calc(0.66rem * var(--dc-fs, 1)); color: var(--muted); margin-top: 6px; line-height: 1.5; word-break: break-word; }
         .dc-bub .dc-wait:empty { display: none; }
+        /* tap a thinking bubble = the full status and timing (L 2026-12-03) */
+        .dc-bub .dc-wait { cursor: pointer; }
+        .dc-bub .dc-wait.open { font-size: calc(0.78rem * var(--dc-fs, 1)); white-space: pre-wrap; line-height: 1.6; padding-top: 6px; border-top: 1px dashed var(--muted); }
         /* 1.0.401+ droplet + water word in a pending bubble (replaces "...thinking" as one status line; L 11-29) */
         .dc-pw { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-style: normal; font-size: calc(0.88rem * var(--dc-fs, 1)); color: var(--dc-purple); }
         .dc-pw.sub { margin-top: 6px; font-size: calc(0.78rem * var(--dc-fs, 1)); }
@@ -6095,7 +6098,38 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 const heard = j.voice && j.voice.text ? '🎙 heard: "' + String(j.voice.text).slice(0, 140) + (String(j.voice.text).length > 140 ? '…' : '') + '"' : '';   // voice note transcript (daemon 0.46)
                 const prog = j.progress ? String(j.progress).replace(/^working\s*[—-]\s*[\dhms ]+elapsed,?\s*/i, '').slice(0, 90) : '';
                 const parts = ['⏳ ' + fmtEl(Date.now() - since) + (j.startedAt ? '' : ' queued'), prog, heard, mine, ...(el === lastEl ? [tok, fb, back] : []), j.ping ? pingVia : ''].filter(Boolean);
-                el.textContent = parts.join(' · ');
+                const open = !!(DC.waitOpen && DC.waitOpen[el.dataset.k]);   // tap a thinking bubble = full status + timing (L 2026-12-03)
+                el.classList.toggle('open', open);
+                el.title = open ? 'tap to close' : 'tap for details';
+                el.textContent = open ? waitDetail(t, j, since, [heard, ...(el === lastEl ? [tok, fb, back] : []), j.ping ? pingVia : '']) : parts.join(' · ');
+            });
+        }
+        // TAP A THINKING BUBBLE (L 2026-12-03: "if I click on it ... give me even more information as to what's going on in the
+        // background ... makes it a little larger with text"). Console half only: everything the page already knows about
+        // the job, one fact per line and uncut (the closed line cuts the daemon's status at 90 characters). The step list
+        // (which tools ran) needs the daemon and comes later. Open/closed is remembered per bubble for this page only.
+        DC.waitOpen = DC.waitOpen || {};
+        function waitDetail(t, j, since, extra) {
+            const now = Date.now(), at = ms => new Date(ms).toLocaleTimeString();
+            const state = j.status === 'running' || j.startedAt ? 'working' : j.status === 'queued' || !j.status ? 'waiting in the queue' : String(j.status);
+            const L = ['\u23f3 ' + fmtEl(now - since) + ' - ' + state];
+            L.push('status: ' + (j.progress ? String(j.progress) : j.startedAt ? 'no status from the daemon yet' : 'not started yet'));
+            if (typeof j.progressAt === 'number') L.push('last status update: ' + fmtEl(now - j.progressAt) + ' ago (' + at(j.progressAt) + ')');
+            if (t.ts) L.push('sent: ' + at(t.ts));
+            if (j.startedAt) L.push('started: ' + at(j.startedAt) + (t.ts && j.startedAt > t.ts ? ' (waited ' + fmtEl(j.startedAt - t.ts) + ' in the queue)' : ''));
+            if (typeof j.tokens === 'number') L.push('tokens this reply: ' + fmtTok(j.tokens));
+            (extra || []).filter(Boolean).forEach(x => L.push(String(x)));
+            L.push('(tap to close)');
+            return L.join('\n');
+        }
+        if (!DC._waitTap && document.getElementById('dc-chat-log')) {
+            DC._waitTap = true;
+            document.getElementById('dc-chat-log').addEventListener('click', e => {
+                if (!e.target.closest || e.target.closest('button, a, input, textarea, select, summary, video, audio, img, [data-jump]')) return;
+                const b = e.target.closest('.dc-bub'), w = e.target.closest('.dc-wait') || (b && b.querySelector('.dc-wait'));
+                if (!w || !w.dataset.k) return;
+                const sel = window.getSelection && String(window.getSelection()); if (sel) return;   // he is selecting text, not tapping
+                DC.waitOpen[w.dataset.k] = !DC.waitOpen[w.dataset.k]; paintWait();
             });
         }
         // STATUS STRIP (L 2026-10-20, "1: see what I'm doing"): what Droplet is on right now (oldest running job), how many
