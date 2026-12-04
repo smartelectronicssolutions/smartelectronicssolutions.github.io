@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.455"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.456"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -5077,9 +5077,47 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 const tx = bar.querySelector('.hf-tx');
                 const TIP = { listen: 'Hands-free: listening - talk, pause to send. Say "stop" to end. Tap 🎧 to turn off.', wait: 'Hands-free: waiting for the reply. Tap 🎧 to turn off.', tap: 'Hands-free paused by iOS - tap anywhere to resume listening.', speak: 'Hands-free: reading the reply - tap 🎧 to cut in and talk.' };
                 HF.tip = () => (TIP[HF.state] || '') + (HF.msg ? '\n' + HF.msg : '');
-                const show = (state, msg) => { HF.state = state; HF.msg = msg; tx.textContent = msg;
+                const show = (state, msg) => { HF.state = state; HF.msg = msg; tx.textContent = msg; think(state === 'wait');
                     for (const k of ['listen', 'wait', 'speak', 'tap']) document.body.classList.toggle('dc-hf-' + k, state === k);
                     document.querySelectorAll('.dc-topic .hf-btn').forEach(b => { b.title = HF.tip(); }); };
+                // THINKING SOUND (L 2026-12-04, driving with hands-free on: "when it is thinking on the reply ... I get some sort of
+                // like noise, like a bubbling noise or something that indicates it's thinking"). While the state is 'wait' (words
+                // being turned into text, sent, reply not here yet) a few soft bubbles play every second or two. Any other state
+                // stops it at once - so it is silent before the reply is read, while listening, when muted, hidden or off.
+                // Quiet on purpose. Off with the console's sound switch (dc-buzz) or localStorage dc-hf-think = "off".
+                function thinkCtx() {
+                    try {
+                        if (HF.ctx && HF.ctx.state === 'running') return HF.ctx;            // the mic level meter's context (iOS recording path)
+                        if (DC.buzzCtx && DC.buzzCtx.state === 'running') return DC.buzzCtx;  // the chime context, unlocked by the first tap
+                        const C = window.AudioContext || window.webkitAudioContext; if (!C) return null;
+                        if (!HF.tctx || HF.tctx.state === 'closed') HF.tctx = new C();
+                        if (HF.tctx.state !== 'running') { const r = HF.tctx.resume(); if (r && r.catch) r.catch(() => {}); }
+                        return HF.tctx.state === 'running' ? HF.tctx : null;                 // not running yet = the next bubble tries again
+                    } catch (_) { return null; }
+                }
+                function bubble(ac, at, f0, f1, vol) {
+                    const o = ac.createOscillator(), g = ac.createGain();
+                    o.type = 'sine'; o.frequency.setValueAtTime(f0, at); o.frequency.exponentialRampToValueAtTime(f1, at + 0.09);
+                    g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(vol, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.13);
+                    o.connect(g); g.connect(ac.destination); o.start(at); o.stop(at + 0.15);
+                }
+                function think(on) {
+                    clearTimeout(HF.thinkT); HF.thinkT = null;
+                    if (!on) return;
+                    try { if (localStorage.getItem('dc-buzz') === 'off' || localStorage.getItem('dc-hf-think') === 'off') return; } catch (_) {}
+                    const tick = () => {
+                        if (HF.state !== 'wait' || HF.tab === null || document.hidden) { HF.thinkT = null; return; }
+                        try {
+                            const ac = thinkCtx();
+                            if (ac) { const t = ac.currentTime + 0.02, f = 260 + Math.random() * 240;
+                                bubble(ac, t, f, f * 1.9, 0.05);
+                                if (Math.random() < 0.55) bubble(ac, t + 0.16 + Math.random() * 0.1, f * 1.25, f * 2.3, 0.035);
+                                if (Math.random() < 0.2) bubble(ac, t + 0.36, f * 0.9, f * 1.7, 0.03); }
+                        } catch (_) {}
+                        HF.thinkT = setTimeout(tick, 1100 + Math.random() * 900);
+                    };
+                    HF.thinkT = setTimeout(tick, 700);
+                }
                 async function wake() { try { if (navigator.wakeLock && !HF.wl) { HF.wl = await navigator.wakeLock.request('screen'); HF.wl.addEventListener('release', () => { HF.wl = null; }); } } catch (_) {} }
                 function unwake() { try { HF.wl && HF.wl.release(); } catch (_) {} HF.wl = null; }
                 function closeMic() {
@@ -5326,7 +5364,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     // 1.0.423 (L: "stopped working once I went to another tab and then went back"): leaving the tab only stops the recording -
                     // the mic stream + level meter stay open, because iOS will not restart a released meter (AudioContext) without a tap.
                     if (want !== HF.tab) { if (HF.tab !== null) { closeMic(); HF.tab = null; unwake(); show('off', ''); if (want === null) HF.idleRelease(); }
-                        if (want !== null) { HF.tab = want; wake(); show('listen', 'starting…'); listen(); } }
+                        if (want !== null) { HF.tab = want; wake(); thinkCtx(); show('listen', 'starting…'); listen(); } }
                     else if (HF.tab !== null && HF.state === 'wait' && Date.now() - HF.waitSince > 15 * 60 * 1000) listen();   // no reply in 15 min: listen again
                     if (HF.tab !== null && HF.state !== 'speak' && HF.lastReal && Date.now() - HF.lastReal > 30 * 60 * 1000) {   // 1.0.432: 30 min of nothing said = off
                         const nm0 = HF.tab; toggle(nm0, false); status('🎧 hands-free turned itself off - 30 min with nothing said'); }
