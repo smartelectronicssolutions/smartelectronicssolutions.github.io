@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.457"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.458"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -5153,12 +5153,18 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     HF.muteT = setTimeout(() => { HF.muteUntil = 0; if (HF.tab !== null) { status('🎧 mute over - listening again'); listen(); } }, ms);
                 }
                 HF.muteFor = muteFor;
+                // 1.0.458 (L 2026-12-04: "it did still write the text in the input box of ... mute for a minute"): a spoken command or a
+                // dropped noise transcript must not stay typed in the box. Only clears the box when it still holds exactly those words.
+                function hfClearBox(text) {
+                    try { if (ta.dataset.hfVoice && ta.value.trim() === String(text || '').trim()) { ta.value = ''; delete ta.dataset.hfVoice; ta.dispatchEvent(new Event('input', { bubbles: true })); } } catch (_) {}
+                }
+                const HF_CMD = /^(stop|pause|hands free off|handsfree off|stop listening|turn off hands free|cancel|never mind|nevermind|scratch that)$/;
                 function heard(text) {
                     const n = norm(text);
-                    if (hfNoise(n)) return listen();                             // drop empty, 1-letter, silence ghosts, and repeated-letter hiss
-                    const mms = muteAsk(text); if (mms) return muteFor(mms);
-                    if (/^(stop|pause|hands free off|handsfree off|stop listening|turn off hands free)$/.test(n)) { toggle(HF.tab, false); status('🎧 hands-free off'); return; }
-                    if (/^(cancel|never mind|nevermind|scratch that)$/.test(n)) { status('🎧 dropped'); return listen(); }
+                    if (hfNoise(n)) { hfClearBox(text); return listen(); }                             // drop empty, 1-letter, silence ghosts, and repeated-letter hiss
+                    const mms = muteAsk(text); if (mms) { hfClearBox(text); return muteFor(mms); }
+                    if (/^(stop|pause|hands free off|handsfree off|stop listening|turn off hands free)$/.test(n)) { hfClearBox(text); toggle(HF.tab, false); status('🎧 hands-free off'); return; }
+                    if (/^(cancel|never mind|nevermind|scratch that)$/.test(n)) { hfClearBox(text); status('🎧 dropped'); return listen(); }
                     HF.lastReal = Date.now();
                     send(String(text).trim());
                 }
@@ -5319,6 +5325,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     if (!text || /^\[?(blank_audio|silence|no speech)\]?$/i.test(text)) return listen();
                     const tn = norm(text);
                     if (hfNoise(tn)) return listen();   // drop whisper noise, ghosts, and repeated-letter hiss before touching the input box
+                    if (muteAsk(text) || HF_CMD.test(tn)) return heard(text);   // 1.0.458: a spoken command acts at once and is never typed into the box
                     ta.dataset.hfVoice = '1'; ta.value = text; try { ta.dispatchEvent(new Event('input', { bubbles: true })); } catch (_) {}
                     HF.waitSince = Date.now(); show('wait', '✍️ "' + text.slice(0, 60) + '" - sending in 1 s…');
                     setTimeout(() => { if (g !== HF.gen || HF.tab === null || DC.topic !== HF.tab) return; heard(text); }, 1000);
