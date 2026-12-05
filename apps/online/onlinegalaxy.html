@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="version" content="1.0.0">
+  <meta name="version" content="1.0.1">
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Data Galaxy</title>
 
@@ -96,6 +96,7 @@
         <input id="gx-q" type="search" placeholder="filter by name or value" aria-label="filter" autocomplete="off" />
         <button id="gx-up" type="button" title="go up one level">&#9650; Up</button>
         <button id="gx-fit" type="button" title="fit the whole map">Fit</button>
+        <select id="gx-order" title="how the circles are ordered, from the centre out" aria-label="order"><option value="auto">Order: default</option><option value="az">Order: A to Z</option><option value="size">Order: biggest first</option></select>
         <span class="gx-ro" title="this page never writes, changes or deletes data">read only</span>
       </div>
       <div id="gx-crumb"></div>
@@ -118,7 +119,7 @@
     const DB = String((database.app && database.app.options && database.app.options.databaseURL) || "").replace(/\/+$/, "");
     const PEEK_MAX = 120;             // how many child nodes get their size looked up per level
     const TEXT_MAX = 6000;            // longest value shown before it is cut
-    let ROOT = "public", path = [], nodes = [], sel = -1, loadId = 0, q = "", rootKeys = [];
+    let ROOT = "public", path = [], nodes = [], sel = -1, loadId = 0, q = "", rootKeys = [], order = "auto", fromHash = false;
     const counts = new Map();         // "a/b/c" -> number of children (from a shallow read)
 
     const status = m => { $("status").textContent = m || ""; };
@@ -151,8 +152,13 @@
       const keys = v && typeof v === "object" ? Object.keys(v) : [];
       const stamped = keys.length > 1 && keys.every(k => isStamp(k) || /^-[A-Za-z0-9_-]{15,}$/.test(k));
       keys.sort((a, b) => stamped ? (a < b ? 1 : a > b ? -1 : 0) : a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
-      nodes = keys.map(k => ({ k, leaf: v[k] !== true, val: v[k] === true ? undefined : v[k], n: null, x: 0, y: 0, r: 9 }));
-      layout(); sel = -1; $("info").innerHTML = "";
+      nodes = keys.map((k, o) => ({ k, o, leaf: v[k] !== true, val: v[k] === true ? undefined : v[k], n: null, x: 0, y: 0, r: 9 }));
+      applyOrder(); layout(); sel = -1; $("info").innerHTML = "";
+    }
+    function applyOrder() {                                  // the Order choice: default = as built (names, or newest first for dated keys)
+      if (order === "az") nodes.sort((a, b) => String(a.k).localeCompare(String(b.k), undefined, { numeric: true, sensitivity: "base" }));
+      else if (order === "size") nodes.sort((a, b) => (a.leaf - b.leaf) || ((b.n || 0) - (a.n || 0)) || (a.o - b.o));
+      else nodes.sort((a, b) => a.o - b.o);
     }
     function layout() {
       const base = 26;
@@ -229,7 +235,7 @@
         const k = parts[parts.length - 1]; return open(parts.slice(0, -1)).then(() => { const i = nodes.findIndex(n => n.k === k); if (i >= 0) select(i); });
       }
       path = parts; build(v); counts.set(pkey(parts), nodes.length);
-      crumb(); syncSet(); cvw.fit(false);   // false = fit this level fresh (a plain fit() keeps the old zoom and centre)
+      crumb(); syncSet(); syncHash(); cvw.fit(false);   // false = fit this level fresh (a plain fit() keeps the old zoom and centre)
       status(nodes.length ? nodes.length + " items here. Tap a circle to read it; tap it again (or Open) to go inside." : "nothing here");
       peek(id);
     }
@@ -239,7 +245,8 @@
         try { if (!counts.has(key)) { const v = await rest([...path, n.k], true); counts.set(key, v && typeof v === "object" ? Object.keys(v).length : 0); } n.n = counts.get(key); } catch (_) { n.n = null; } } };
       await Promise.all([one(), one(), one(), one()]);
       if (id !== loadId) return;
-      layout(); cvw.requestDraw(); if (sel >= 0) select(sel);   // sizes only: positions and the view stay where they are
+      { const sk = sel >= 0 ? nodes[sel].k : null; applyOrder(); layout(); sel = sk == null ? -1 : nodes.findIndex(n => n.k === sk); }
+      cvw.requestDraw(); if (sel >= 0) select(sel); if (!q) status(statsText());   // sizes only: positions and the view stay where they are
     }
     const up = () => { if (path.length) open(path.slice(0, -1)); };
 
@@ -256,8 +263,17 @@
       const head = "<h3>" + esc(isStamp(n.k) ? stampText(n.k) : n.k) + '</h3><div class="path">' + esc([ROOT === "public" ? "public" : "(my data)", ...parts].join(" / ")) + "</div>";
       if (n.leaf) { box.innerHTML = head + '<table><tr><td class="k">' + esc(typeof n.val) + '</td><td class="v">' + esc(valText(n.k, n.val)) + "</td></tr></table>"; return; }
       const cnt = n.n == null ? "" : n.n + " items inside. ";
-      box.innerHTML = head + '<div class="muted">' + cnt + 'A group of data.</div><div class="acts"><button type="button" id="gx-open">Open &#9656;</button><button type="button" id="gx-full">Show everything in it</button></div><div id="gx-body" class="muted">reading …</div>';
+      box.innerHTML = head + '<div class="muted">' + cnt + 'A group of data.</div><div class="acts"><button type="button" id="gx-open">Open &#9656;</button><button type="button" id="gx-full">Show everything in it</button><button type="button" id="gx-save" title="read this group once and save it as a file on this device">Save as file</button><button type="button" id="gx-copy" title="copy a link that opens the map at this group">Copy link</button></div><div id="gx-body" class="muted">reading …</div>';
       $("open").onclick = () => open(parts);
+      $("copy").onclick = () => { const link = location.origin + location.pathname + "#" + parts.map(encodeURIComponent).join("/");
+        (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject()).then(() => status("link copied: " + pkey(parts)), () => status(link)); };
+      $("save").onclick = async () => {                    // one full READ of this group, saved as a file on this device (nothing is written to the database)
+        if (n.n != null && n.n > 500) { status("This group has " + n.n + " items - too many to save in one go. Open it and save its parts."); return; }
+        status("reading " + pkey(parts) + " …");
+        try { const v = await rest(parts, false), text = JSON.stringify(v, null, 1), a = document.createElement("a");
+          a.href = URL.createObjectURL(new Blob([text], { type: "application/json" })); a.download = parts.join("_").replace(/[^\w.-]+/g, "_").slice(0, 80) + ".json";
+          document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+          status("saved " + a.download + " (" + (text.length > 1024 ? Math.round(text.length / 1024) + " KB" : text.length + " bytes") + ")"); } catch (e) { status(e.message); } };
       const full = async () => { const body = $("body"); if (!body) return; body.textContent = "reading …";
         try { const v = await rest(parts, false); if (my !== select.id || !$("body")) return;
           const size = JSON.stringify(v || {}).length;
@@ -294,8 +310,19 @@
       const s = $("set"); s.innerHTML = "";
       [["", "everything (" + rootKeys.length + " data sets)"], ...rootKeys.map(k => [k, k])].forEach(([val, name]) => { const o = document.createElement("option"); o.value = val; o.textContent = name; s.appendChild(o); });
       let want = ""; try { want = localStorage.getItem("gx-set") || ""; } catch (_) {}
-      open(rootKeys.includes(want) ? [want] : []);
+      const hp = hashPath();                                 // a link with a place in it wins over the last data set
+      fromHash = true; open(hp.length ? hp : rootKeys.includes(want) ? [want] : []).finally(() => { fromHash = false; });
     }
+    // ---- the address holds the place (#money/ledger/2026): links open there, Back / Forward walk the levels
+    function hashPath() { try { return location.hash.slice(1).split("/").filter(Boolean).map(decodeURIComponent); } catch (_) { return []; } }
+    function syncHash() { const h = path.length ? "#" + path.map(encodeURIComponent).join("/") : ""; if (location.hash === h || (!h && !location.hash)) return;
+      const url = location.pathname + location.search + h; if (fromHash) history.replaceState(null, "", url); else history.pushState(null, "", url); }
+    window.addEventListener("popstate", () => { fromHash = true; open(hashPath()).finally(() => { fromHash = false; }); });
+    function statsText() { const g = nodes.filter(n => !n.leaf), big = g.filter(n => n.n != null).sort((a, b) => b.n - a.n)[0], sum = g.reduce((t, n) => t + (n.n || 0), 0);
+      return nodes.length + " items here: " + g.length + " groups, " + (nodes.length - g.length) + " values" + (g.length ? "; " + sum + " items inside the groups" + (big ? "; biggest: " + label(big.k) + " (" + big.n + ")" : "") : "") + "."; }
+    $("order").onchange = () => { order = $("order").value; try { localStorage.setItem("gx-order", order); } catch (_) {}
+      const sk = sel >= 0 ? nodes[sel].k : null; applyOrder(); layout(); sel = sk == null ? -1 : nodes.findIndex(n => n.k === sk); cvw.fit(false); };
+    try { const o = localStorage.getItem("gx-order"); if (o && [...$("order").options].some(x => x.value === o)) { order = o; $("order").value = o; } } catch (_) {}
     const pick = v => { try { localStorage.setItem("gx-set", v); } catch (_) {} open(v ? [v] : []); };
     $("set").onchange = () => pick($("set").value);
     const step = d => { const all = ["", ...rootKeys], i = all.indexOf(path.length ? path[0] : ""); pick(all[(i + d + all.length) % all.length]); };
