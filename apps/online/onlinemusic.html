@@ -9,7 +9,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="version" content="1.0.7">
+  <meta name="version" content="1.0.8">
   <title>Music</title>
 
   <link rel="stylesheet" href="../assets/css/online.css" />
@@ -308,7 +308,23 @@
       if (name === "artists" || name === "queue") SCOPE = null;
       if (name === "search") { renderScope(); $("search-in").focus(); }
     }
-    document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
+    // 1.0.8 (L 12-05: "when it's playing something and I press artist, have it go to the artist that's playing"): Artists opens the
+// playing artist's page; pressing Artists again there (or Back) shows the full A-Z list. Nothing playing / artist not in the library = the list.
+let browseKey = "";
+function playingArtist() {
+if (!ST || !(ST.status === "PLAYING" || ST.status === "TRANSITIONING")) return null;
+const a = String((ST.track || {}).a || "").trim(); if (!a || !LIB.length) return null;
+const norm = (s) => String(s).toLowerCase().replace(/^the\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
+const tries = [a, ...a.split(/\s*(?:;|,|\/|&|\bfeat\.?|\bft\.?|\bwith\b)\s*/i).filter(Boolean)];   // "A feat. B" / "A; B" -> A, then B
+for (const t of tries) { const hit = LIB.find(([, n]) => norm(n) === norm(t)); if (hit) return hit; }
+return null;
+}
+document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {
+const pa = b.dataset.tab === "artists" ? playingArtist() : null;
+const here = !!pa && !$("tab-browse").classList.contains("hidden") && browseKey === "artist:" + pa[0];
+if (pa && !here) { openBrowse("artist", pa[0], pa[1]); lastTab = "artists"; document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x.dataset.tab === "artists")); }
+else showTab(b.dataset.tab);
+}));
     $("b-back").onclick = () => showTab(lastTab);
 
     // ---------- track rows (shared) ----------
@@ -408,6 +424,7 @@
 
     // ---------- browse (artist / album) ----------
     function openBrowse(kind, id, name) {
+browseKey = kind + ":" + id;
       browseReq = String(Date.now());
       $("br-title").textContent = name || ""; $("br-sub").textContent = "Loading..."; $("br-actions").innerHTML = ""; $("br-out").innerHTML = "";
       showTab("browse");
