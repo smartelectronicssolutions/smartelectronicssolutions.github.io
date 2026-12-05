@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="version" content="1.0.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Data Galaxy</title>
+
+  <link rel="stylesheet" href="../assets/css/online.css" />
+  <link rel="icon" href="../../favicon.ico" />
+
+  <!-- theme bootstrap: apply saved light/dark BEFORE first paint (prevents flash) -->
+  <script>
+    (function () {
+      const t = localStorage.getItem("ss-theme");
+      if (t === "light") document.documentElement.classList.add("light");
+    })();
+  </script>
+
+  <!-- shared login/logout wiring -->
+  <script type="module" src="../assets/js/auth.js"></script>
+
+  <style>
+    /* DATA GALAXY: a read-only map of your own data. One level of the tree at a time: the centre is the node you are in,
+       every circle around it is one child. Nothing on this page writes, changes or deletes anything. */
+    .gx-shell { max-width: 1100px; margin: auto; padding: 10px; }
+    .gx-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
+    .gx-bar select, .gx-bar input, .gx-bar button { font: inherit; padding: 6px 8px; }
+    .gx-bar select { flex: 1 1 150px; min-width: 0; }
+    .gx-bar input { flex: 2 1 140px; min-width: 0; }
+    .gx-ro { font-size: .78rem; opacity: .7; margin-left: auto; white-space: nowrap; }
+    #gx-crumb { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: .86rem; margin-bottom: 6px; }
+    #gx-crumb button { font: inherit; padding: 2px 8px; border-radius: 999px; cursor: pointer; }
+    #gx-crumb .sep { opacity: .5; }
+    .gx-wrap { position: relative; height: 62vh; min-height: 300px; border: 1px solid rgba(128, 128, 128, .35); border-radius: 10px; overflow: hidden;
+      background: radial-gradient(circle at 50% 45%, #141a33 0%, #070914 75%); }
+    html.light .gx-wrap { background: radial-gradient(circle at 50% 45%, #ffffff 0%, #e9edf7 80%); }
+    #gx-cv { width: 100%; height: 100%; display: block; }
+    #gx-status { font-size: .8rem; opacity: .75; min-height: 1.3em; margin: 4px 2px; }
+    #gx-info { border: 1px solid rgba(128, 128, 128, .35); border-radius: 10px; padding: 10px; margin-top: 6px; overflow-wrap: anywhere; }
+    #gx-info:empty { display: none; }
+    #gx-info h3 { margin: 0 0 4px; font-size: 1rem; }
+    #gx-info .path { font-family: monospace; font-size: .76rem; opacity: .7; margin-bottom: 8px; }
+    #gx-info table { border-collapse: collapse; width: 100%; font-size: .86rem; }
+    #gx-info td { border-top: 1px solid rgba(128, 128, 128, .25); padding: 4px 6px; vertical-align: top; }
+    #gx-info td.k { font-family: monospace; white-space: nowrap; opacity: .85; width: 1%; }
+    #gx-info td.v { white-space: pre-wrap; }
+    #gx-info .acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
+    #gx-info .acts button { font: inherit; padding: 6px 10px; cursor: pointer; }
+    #gx-info .muted { opacity: .65; font-size: .8rem; }
+    #gx-info details { margin: 2px 0 2px 10px; }
+    #gx-info summary { cursor: pointer; font-family: monospace; font-size: .84rem; }
+  </style>
+</head>
+
+<body>
+
+  <header style="position:relative;">
+    <div class="logo-box"><a href="../../index.html"><img src="../../assets/img/android-chrome-192x192.png" alt="home"></a></div>
+    <h1>Data Galaxy</h1>
+    <div class="auth-bar">
+      <span id="auth-label">Not signed in</span>
+      <button id="auth-btn">Sign In</button>
+    </div>
+    <button id="theme-toggle" title="Toggle theme">☀️</button>
+    <script>
+      (function () {
+        const btn = document.getElementById("theme-toggle");
+        const html = document.documentElement;
+        btn.textContent = html.classList.contains("light") ? "🌙" : "☀️";
+        btn.addEventListener("click", function () {
+          const next = html.classList.contains("light") ? "dark" : "light";
+          html.classList.toggle("light", next === "light");
+          localStorage.setItem("ss-theme", next);
+          btn.textContent = next === "light" ? "🌙" : "☀️";
+          window.dispatchEvent(new Event("resize"));
+        });
+      })();
+    </script>
+    <div id="login-inline">
+      <h3>Sign In</h3>
+      <input type="email" id="email-in" placeholder="Email" />
+      <input type="password" id="pass-in" placeholder="Password" />
+      <button id="do-login">Sign In</button>
+      <p id="auth-err"></p>
+    </div>
+  </header>
+
+  <main>
+    <div class="gx-shell">
+      <div class="gx-bar">
+        <button id="gx-prev" type="button" title="previous data set" aria-label="previous data set">&#9664;</button>
+        <select id="gx-set" title="which data set to map" aria-label="data set"></select>
+        <button id="gx-next" type="button" title="next data set" aria-label="next data set">&#9654;</button>
+        <input id="gx-q" type="search" placeholder="filter by name or value" aria-label="filter" autocomplete="off" />
+        <button id="gx-up" type="button" title="go up one level">&#9650; Up</button>
+        <button id="gx-fit" type="button" title="fit the whole map">Fit</button>
+        <span class="gx-ro" title="this page never writes, changes or deletes data">read only</span>
+      </div>
+      <div id="gx-crumb"></div>
+      <div class="gx-wrap"><canvas id="gx-cv"></canvas></div>
+      <div id="gx-status"></div>
+      <div id="gx-info"></div>
+    </div>
+  </main>
+
+  <script type="module">
+    // DATA GALAXY - read-only map of the signed-in account's own data (signed out: the shared public node).
+    // HOW IT READS: one level at a time over the database REST API with shallow=true, which returns only the KEYS of a node
+    // (a leaf comes back with its value). So opening a big node costs a list of names, never the whole subtree. Full values
+    // are fetched only for the one node you select, and only when it is small. There is no write call anywhere on this page.
+    import { auth, database, onAuthStateChanged } from "../assets/js/firebase-init.js";
+    import { mountCanvasView } from "../assets/js/canvasview.js?v=20261125a";   // the one map engine (zoom / pan / touch rules)
+
+    const $ = id => document.getElementById("gx-" + id);
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const DB = String((database.app && database.app.options && database.app.options.databaseURL) || "").replace(/\/+$/, "");
+    const PEEK_MAX = 120;             // how many child nodes get their size looked up per level
+    const TEXT_MAX = 6000;            // longest value shown before it is cut
+    let ROOT = "public", path = [], nodes = [], sel = -1, loadId = 0, q = "", rootKeys = [];
+    const counts = new Map();         // "a/b/c" -> number of children (from a shallow read)
+
+    const status = m => { $("status").textContent = m || ""; };
+    const light = () => document.documentElement.classList.contains("light");
+    const pkey = parts => parts.join("/");
+
+    async function rest(parts, shallow) {
+      if (!DB) throw new Error("no database address in the app config");
+      const u = auth.currentUser, tok = u ? await u.getIdToken() : "";
+      const url = DB + "/" + [ROOT, ...parts].map(encodeURIComponent).join("/") + ".json?" + (shallow ? "shallow=true&" : "") + (tok ? "auth=" + tok : "");
+      const r = await fetch(url, { method: "GET", cache: "no-store" });
+      if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? "no permission to read this node" : "read failed (" + r.status + ")");
+      return r.json();
+    }
+
+    // ---- names and values shown to a person
+    const isStamp = k => /^\d{12,13}(_\d+)?$/.test(String(k));
+    const stampText = v => { const n = Number(String(v).split("_")[0]); if (!isFinite(n)) return ""; const d = new Date(n < 1e12 ? n * 1000 : n); return isNaN(d) ? "" : d.toLocaleString([], { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); };
+    const DATE_FIELD = /(^|_)(ts|at|date|time|created|updated|modified|start|end|due|lastdone)|(At|Date|Time|Ts)$/;
+    function valText(k, v) {
+      if (v === null || v === undefined) return "(empty)";
+      if (typeof v === "number" && v > 1e11 && v < 1e14 && DATE_FIELD.test(String(k))) return v + "  (" + stampText(v) + ")";
+      const s = typeof v === "string" ? v : JSON.stringify(v);
+      return s.length > TEXT_MAX ? s.slice(0, TEXT_MAX) + "\n... (" + (s.length - TEXT_MAX) + " more characters not shown)" : s;
+    }
+    const label = k => { const s = String(k); return isStamp(s) ? stampText(s) : s.length > 22 ? s.slice(0, 20) + "…" : s; };
+
+    // ---- one level -> nodes on a spiral (newest / first near the centre)
+    function build(v) {
+      const keys = v && typeof v === "object" ? Object.keys(v) : [];
+      const stamped = keys.length > 1 && keys.every(k => isStamp(k) || /^-[A-Za-z0-9_-]{15,}$/.test(k));
+      keys.sort((a, b) => stamped ? (a < b ? 1 : a > b ? -1 : 0) : a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+      nodes = keys.map(k => ({ k, leaf: v[k] !== true, val: v[k] === true ? undefined : v[k], n: null, x: 0, y: 0, r: 9 }));
+      layout(); sel = -1; $("info").innerHTML = "";
+    }
+    function layout() {
+      const base = 26;
+      nodes.forEach((n, i) => {
+        n.r = n.leaf ? 8 : 10 + Math.min(12, 2.4 * Math.log2(1 + (n.n || 0)));
+        const a = i * 2.399963229728653, rr = 78 + base * Math.sqrt(i + 0.6) * (nodes.length > 400 ? 0.82 : 1.25);
+        n.x = Math.cos(a) * rr; n.y = Math.sin(a) * rr;
+      });
+    }
+    const extent = () => nodes.reduce((m, n) => Math.max(m, Math.hypot(n.x, n.y)), 90) + 62;   // fixed margin: the world does not change when the sizes arrive
+
+    // ---- the map
+    const cv = $("cv"), ctx = cv.getContext("2d");
+    const world = () => { const r = cv.getBoundingClientRect(), ar = r.height > 0 ? r.width / r.height : 1, e = extent(); const hw = ar >= 1 ? e * ar : e, hh = ar >= 1 ? e : e / ar; return { x0: -hw, y0: -hh, x1: hw, y1: hh }; };
+    const hue = k => { let h = 0; for (const c of String(k)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+    const matches = n => !q || String(n.k).toLowerCase().includes(q) || (n.leaf && String(n.val).toLowerCase().includes(q));
+    function txt(s, x, y, px, lt, bold) {
+      ctx.font = (bold ? "700 " : "500 ") + px + "px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+      ctx.lineWidth = px * 0.3; ctx.strokeStyle = lt ? "rgba(255,255,255,.9)" : "rgba(6,8,18,.8)"; ctx.strokeText(s, x, y);
+      ctx.fillStyle = lt ? "#141a2c" : "#eef2ff"; ctx.fillText(s, x, y);
+    }
+    function draw() {
+      const v = cvw.view, dpr = v.dpr || window.devicePixelRatio || 1, lt = light();
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+      const [cx, cy] = cvw.P(0, 0), sr = 34 * v.s;
+      const g = ctx.createRadialGradient(cx, cy, sr * 0.1, cx, cy, sr);
+      g.addColorStop(0, lt ? "#ffd27a" : "#ffe9b0"); g.addColorStop(1, lt ? "#f0a83c" : "#f2a93b");
+      ctx.beginPath(); ctx.arc(cx, cy, sr, 0, 6.2832); ctx.fillStyle = g; ctx.fill();
+      const zoomed = nodes.length <= 60 || 9 * v.s >= 11 * dpr;      // names are drawn when there is room for them
+      const many = nodes.length > 1500 && v.s < 0.5 * dpr;
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i], [x, y] = cvw.P(n.x, n.y), r = Math.max(1.5 * dpr, n.r * v.s);
+        if (x < -r || y < -r || x > cv.width + r || y > cv.height + r) continue;
+        const on = matches(n);
+        ctx.globalAlpha = on ? 1 : 0.13;
+        ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832);
+        ctx.fillStyle = n.leaf ? (lt ? "#93a0bd" : "#7d8bb0") : "hsl(" + hue(n.k) + " 62% " + (lt ? 52 : 58) + "%)";
+        ctx.fill();
+        if (i === sel) { ctx.lineWidth = 3 * dpr; ctx.strokeStyle = lt ? "#111" : "#fff"; ctx.stroke(); }
+        if (!many && on && zoomed) {
+          if (!n.leaf && n.n != null && r >= 9 * dpr) txt(String(n.n), x, y, Math.min(13 * dpr, r * 0.8), lt, true);
+          txt(label(n.k), x, y + r + 9 * dpr, 11 * dpr, lt, false);
+        }
+      }
+      ctx.globalAlpha = 1;
+      txt(path.length ? label(path[path.length - 1]) : "everything", cx, cy - 6 * dpr, Math.max(11 * dpr, Math.min(15 * dpr, sr * 0.36)), true, true);
+      txt(nodes.length + (nodes.length === 1 ? " item" : " items"), cx, cy + 10 * dpr, 10 * dpr, true, false);
+    }
+    function hit(mx, my) {
+      const v = cvw.view, dpr = v.dpr || 1; let best = -1, bd = 1e18;
+      for (let i = 0; i < nodes.length; i++) {
+        const [x, y] = cvw.P(nodes[i].x, nodes[i].y), d = Math.hypot(mx - x, my - y), r = Math.max(nodes[i].r * v.s, 12 * dpr);
+        if (d <= r && d < bd && matches(nodes[i])) { best = i; bd = d; }
+      }
+      if (best >= 0) return { i: best };
+      const [cx, cy] = cvw.P(0, 0); return Math.hypot(mx - cx, my - cy) <= 34 * v.s ? { sun: true } : null;
+    }
+    const cvw = mountCanvasView(cv, {
+      world, pad: 18, minZoom: 0.5, maxZoom: 80, draw, hit, dblclickReset: true,
+      hold: (t, e) => e.pointerType === "touch" ? "pan" : null,          // a held finger moves the map; nothing on this map can be dragged
+      onTap: t => { if (!t) { sel = -1; $("info").innerHTML = ""; cvw.requestDraw(); return; }
+        if (t.sun) return up();
+        if (t.i === sel && !nodes[t.i].leaf) return open([...path, nodes[t.i].k]);     // second tap on a branch = go in
+        select(t.i); }
+    });
+
+    // ---- loading
+    async function open(parts) {
+      const id = ++loadId; status("loading " + (pkey(parts) || "everything") + " …");
+      let v;
+      try { v = await rest(parts, true); } catch (e) { if (id === loadId) status(e.message); return; }
+      if (id !== loadId) return;
+      if (v !== null && typeof v !== "object") {            // a plain value was opened: show it in its parent
+        const k = parts[parts.length - 1]; return open(parts.slice(0, -1)).then(() => { const i = nodes.findIndex(n => n.k === k); if (i >= 0) select(i); });
+      }
+      path = parts; build(v); counts.set(pkey(parts), nodes.length);
+      crumb(); syncSet(); cvw.fit(false);   // false = fit this level fresh (a plain fit() keeps the old zoom and centre)
+      status(nodes.length ? nodes.length + " items here. Tap a circle to read it; tap it again (or Open) to go inside." : "nothing here");
+      peek(id);
+    }
+    async function peek(id) {                                // sizes of the child nodes, a few at a time (names only)
+      const todo = nodes.filter(n => !n.leaf).slice(0, PEEK_MAX); let at = 0;
+      const one = async () => { while (at < todo.length && id === loadId) { const n = todo[at++], key = pkey([...path, n.k]);
+        try { if (!counts.has(key)) { const v = await rest([...path, n.k], true); counts.set(key, v && typeof v === "object" ? Object.keys(v).length : 0); } n.n = counts.get(key); } catch (_) { n.n = null; } } };
+      await Promise.all([one(), one(), one(), one()]);
+      if (id !== loadId) return;
+      layout(); cvw.requestDraw(); if (sel >= 0) select(sel);   // sizes only: positions and the view stay where they are
+    }
+    const up = () => { if (path.length) open(path.slice(0, -1)); };
+
+    // ---- the detail card
+    function tree(k, v, depth) {
+      if (v === null || typeof v !== "object") return '<tr><td class="k">' + esc(k) + '</td><td class="v">' + esc(valText(k, v)) + "</td></tr>";
+      const keys = Object.keys(v);
+      if (depth >= 4) return '<tr><td class="k">' + esc(k) + '</td><td class="v muted">' + keys.length + " items (open this node to see them)</td></tr>";
+      return '<tr><td class="k">' + esc(k) + '</td><td class="v"><details' + (depth === 0 && keys.length <= 12 ? " open" : "") + "><summary>" + keys.length + " items</summary><table>" + keys.slice(0, 200).map(c => tree(c, v[c], depth + 1)).join("") + (keys.length > 200 ? '<tr><td class="k">…</td><td class="v muted">' + (keys.length - 200) + " more not shown</td></tr>" : "") + "</table></details></td></tr>";
+    }
+    async function select(i) {
+      sel = i; cvw.requestDraw();
+      const n = nodes[i], parts = [...path, n.k], box = $("info"), my = ++select.id;
+      const head = "<h3>" + esc(isStamp(n.k) ? stampText(n.k) : n.k) + '</h3><div class="path">' + esc([ROOT === "public" ? "public" : "(my data)", ...parts].join(" / ")) + "</div>";
+      if (n.leaf) { box.innerHTML = head + '<table><tr><td class="k">' + esc(typeof n.val) + '</td><td class="v">' + esc(valText(n.k, n.val)) + "</td></tr></table>"; return; }
+      const cnt = n.n == null ? "" : n.n + " items inside. ";
+      box.innerHTML = head + '<div class="muted">' + cnt + 'A group of data.</div><div class="acts"><button type="button" id="gx-open">Open &#9656;</button><button type="button" id="gx-full">Show everything in it</button></div><div id="gx-body" class="muted">reading …</div>';
+      $("open").onclick = () => open(parts);
+      const full = async () => { const body = $("body"); if (!body) return; body.textContent = "reading …";
+        try { const v = await rest(parts, false); if (my !== select.id || !$("body")) return;
+          const size = JSON.stringify(v || {}).length;
+          body.className = ""; body.innerHTML = "<table>" + (v && typeof v === "object" ? Object.keys(v).slice(0, 300).map(k => tree(k, v[k], 0)).join("") : tree(n.k, v, 0)) + '</table><div class="muted">' + (size > 1024 ? Math.round(size / 1024) + " KB" : size + " bytes") + " read</div>";
+        } catch (e) { if ($("body")) $("body").textContent = e.message; } };
+      $("full").onclick = () => {                      // a very large group is never pulled down in one read: map it level by level
+        if (n.n != null && n.n > 500) { $("body").textContent = "This group has " + n.n + " items - too many to read in one go. Open it and read its parts."; return; }
+        full(); };
+      // on select: a NAMES-ONLY read of this one group - its plain fields come back with their values, its sub-groups only as
+      // names. That shows a flat record in full for the price of a short list, however deep the data under it is.
+      try { const v = await rest(parts, true); if (my !== select.id || !$("body")) return;
+        const keys = v && typeof v === "object" ? Object.keys(v) : [], body = $("body");
+        body.className = ""; body.innerHTML = keys.length ? "<table>" + keys.slice(0, 300).map(k => v[k] === true
+          ? '<tr><td class="k">' + esc(k) + '</td><td class="v muted">a group - open to see it</td></tr>' : tree(k, v[k], 0)).join("")
+          + (keys.length > 300 ? '<tr><td class="k">…</td><td class="v muted">' + (keys.length - 300) + " more - open the group to map them all</td></tr>" : "") + "</table>" : '<span class="muted">empty</span>';
+      } catch (e) { if (my === select.id && $("body")) $("body").textContent = e.message; }
+    }
+    select.id = 0;
+
+    // ---- crumbs, data-set picker, filter
+    function crumb() {
+      const c = $("crumb"); c.innerHTML = "";
+      const add = (name, parts) => { const b = document.createElement("button"); b.type = "button"; b.textContent = name; b.onclick = () => open(parts); c.appendChild(b); };
+      add("everything", []);
+      path.forEach((p, i) => { const s = document.createElement("span"); s.className = "sep"; s.textContent = "›"; c.appendChild(s); add(label(p), path.slice(0, i + 1)); });
+    }
+    function syncSet() { const s = $("set"), v = path.length ? path[0] : ""; if ([...s.options].some(o => o.value === v)) s.value = v; }
+    async function start() {
+      const id = ++loadId; counts.clear(); path = []; nodes = []; sel = -1; $("info").innerHTML = ""; status("loading …");
+      let v = null;
+      try { v = await rest([], true); } catch (e) { status(e.message); }
+      if (id !== loadId) return;
+      rootKeys = v && typeof v === "object" ? Object.keys(v).sort((a, b) => a.localeCompare(b)) : [];
+      const s = $("set"); s.innerHTML = "";
+      [["", "everything (" + rootKeys.length + " data sets)"], ...rootKeys.map(k => [k, k])].forEach(([val, name]) => { const o = document.createElement("option"); o.value = val; o.textContent = name; s.appendChild(o); });
+      let want = ""; try { want = localStorage.getItem("gx-set") || ""; } catch (_) {}
+      open(rootKeys.includes(want) ? [want] : []);
+    }
+    const pick = v => { try { localStorage.setItem("gx-set", v); } catch (_) {} open(v ? [v] : []); };
+    $("set").onchange = () => pick($("set").value);
+    const step = d => { const all = ["", ...rootKeys], i = all.indexOf(path.length ? path[0] : ""); pick(all[(i + d + all.length) % all.length]); };
+    $("prev").onclick = () => step(-1); $("next").onclick = () => step(1);
+    $("up").onclick = up; $("fit").onclick = () => { cvw.reset(); cvw.requestDraw(); };
+    window.__gx = () => ({ path, nodes, sel, cvw, root: ROOT === "public" ? "public" : "user" });   // test hook (read only)
+    $("q").oninput = () => { q = $("q").value.trim().toLowerCase(); cvw.requestDraw(); const m = q ? nodes.filter(matches).length : 0; status(q ? m + " of " + nodes.length + " match" : nodes.length + " items here."); };
+
+    onAuthStateChanged(auth, user => { ROOT = user ? user.uid : "public"; start(); });
+  </script>
+</body>
+
+</html>
