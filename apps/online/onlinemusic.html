@@ -9,7 +9,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="version" content="1.0.8">
+  <meta name="version" content="1.0.9">
   <title>Music</title>
 
   <link rel="stylesheet" href="../assets/css/online.css" />
@@ -92,7 +92,8 @@
     .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--surface2);
              border: 1px solid var(--border); padding: 8px 14px; border-radius: var(--radius); box-shadow: var(--shadow);
              max-width: 90vw; }
-  </style>
+  #to-top { position: fixed; right: 14px; bottom: 70px; z-index: 5; width: 44px; height: 44px; padding: 0; border-radius: 50%; font-size: 1.25rem; line-height: 1; opacity: .92; }   /* 1.0.9 back to the top */
+</style>
 </head>
 
 <body>
@@ -178,7 +179,8 @@
           <div id="br-out"></div>
         </section>
       </div>
-      <div id="toast" class="toast hidden"></div>
+      <button id="to-top" type="button" class="hidden" title="back to the top" aria-label="back to the top">&#8679;</button>
+<div id="toast" class="toast hidden"></div>
     </div>
   </main>
 
@@ -189,7 +191,7 @@
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const mmss = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
-    let UID = null, ST = null, LIB = [], unsub = [], lastTab = "queue", browseReq = "", searchReq = "", volBusy = 0;
+    let UID = null, ST = null, LIB = [], unsub = [], lastTab = "queue", browseReq = "", searchReq = "", volBusy = 0, searchT = 0;
     // 1.0.3 (L 11-26: 'I click an artist and choose search, should search what I've narrowed it down to'): SCOPE = the
     // artist/album open in Browse. Search then filters its loaded songs + albums on the page (instant, no svc trip).
     let SCOPE = null;
@@ -348,7 +350,11 @@ else showTab(b.dataset.tab);
       };
     }
 
-    // ---------- search ----------
+    // ---------- to top (1.0.9, L 12-05 "add a to top") ----------
+{ const tt = $("to-top"), far = () => tt.classList.toggle("hidden", (window.scrollY || document.documentElement.scrollTop || 0) < 500);
+window.addEventListener("scroll", far, { passive: true }); tt.onclick = () => window.scrollTo({ top: 0, behavior: "smooth" }); }
+
+// ---------- search ----------
     function renderScope() {
       const el = $("search-scope");
       el.classList.toggle("hidden", !SCOPE);
@@ -371,11 +377,27 @@ else showTab(b.dataset.tab);
       $("search-in").placeholder = "Artist, album or song";
       $("search-out").innerHTML = `<p class="note">Searching...</p>`;
       cmd({ op: "search", q, id: searchReq });
+// 1.0.9: no answer in 15 s (the music library or the service is down) -> say so; it used to sit on "Searching..." forever
+clearTimeout(searchT); const mine = searchReq;
+searchT = setTimeout(() => { if (searchReq === mine && $("search-out").textContent.trim() === "Searching...") $("search-out").innerHTML = `<p class="note">The music library is not answering. Try again in a minute.</p>`; }, 15000);
     };
-    function renderSearch(r) {
+    // 1.0.9 (L 12-05 "better searching"): artists that match show while you type (from the list already on the page, no wait);
+// Search then finds songs and albums - any word order, "artist song", with or without apostrophes.
+$("search-in").oninput = () => {
+if (SCOPE) return;
+const words = $("search-in").value.toLowerCase().replace(/[\u2019']/g, "").split(/[^a-z0-9]+/).filter(Boolean);
+if (!words.length || words.join("").length < 2) return;
+const hits = LIB.filter(([, n]) => { const nw = n.toLowerCase().replace(/[\u2019']/g, "").split(/[^a-z0-9]+/); return words.every((w) => nw.some((x) => x.startsWith(w))); }).slice(0, 8);
+searchReq = ""; clearTimeout(searchT);
+$("search-out").innerHTML = (hits.length ? `<div class="sec">Artists</div>` + hits.map(([id, n]) => `<div class="row"><div class="main" data-artist="${esc(id)}"><div class="t">${esc(n)}</div></div></div>`).join("") : "") + `<p class="note">Press Search for songs and albums.</p>`;
+$("search-out").querySelectorAll("[data-artist]").forEach((el) => (el.onclick = () => openBrowse("artist", el.dataset.artist, el.textContent)));
+};
+function renderSearch(r) {
       if (!r || (searchReq && r.id !== searchReq)) return;
       const box = $("search-out");
-      if (!r.artists.length && !(r.albums || []).length && !(r.tracks || []).length) {
+      clearTimeout(searchT);
+if (r.err) { box.innerHTML = `<p class="note">The music library did not answer. Try again in a minute.</p>`; return; }
+if (!(r.artists || []).length && !(r.albums || []).length && !(r.tracks || []).length) {   // (r.artists || []): the database drops empty lists - the bare .length threw and left "Searching..."
         box.innerHTML = `<p class="note">Nothing found for "${esc(r.q)}".</p>`; return;
       }
       const ar = r.artists || [], al = r.albums || [], tr = r.tracks || [];
