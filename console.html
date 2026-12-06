@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.461"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.462"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -3076,6 +3076,15 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             // 6. Timezone abbreviations
             t = t.replace(/\b(EST|EDT|CST|CDT|MST|MDT|PST|PDT)\b/g, (_, z) => TZ[z]);
             t = t.replace(/(\b(?:AM|PM|o'clock))\s+ET\b/g, '$1 Eastern');
+            // 6b. Currency and percentages
+            t = t.replace(/\$(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d{2}))?\b/g, (_, whole, cents) => {
+                const w = whole.replace(/,/g, '');
+                const dw = `${whole} ${w === '1' ? 'dollar' : 'dollars'}`;
+                if (!cents || cents === '00') return dw;
+                const c = parseInt(cents, 10);
+                return `${dw} and ${c} ${c === 1 ? 'cent' : 'cents'}`;
+            });
+            t = t.replace(/(\d+(?:\.\d+)?)\s*%/g, (_, n) => `${trimNum(n)} percent`);
             // 7. Durations & units (2d 21h 28m, 9.00 h, 2.75 h, 1h 30m, 15 min, 30s, 200 ms)
             t = t.replace(/(?<![$\da-zA-Z_.])(\d+)d(?=\s*\d+\s*h\b)/g, (_, n) => `${n} ${n === '1' ? 'day' : 'days'}`);
             t = t.replace(/(?<![$\da-zA-Z_.])(\d+(?:\.\d+)?)\s*(?:hrs?|h)(?![a-zA-Z0-9_/-]|\.[a-zA-Z0-9])/g, (_, n) => { const v = trimNum(n); return `${v} ${v === '1' ? 'hour' : 'hours'}`; });
@@ -3096,7 +3105,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             t = t.replace(/\bw\/o\b/gi, 'without').replace(/\bw\/(?=\s)/gi, 'with');
             t = t.replace(/\bvs\.?(?=\s|$|[,.;:!?)\]])/gi, 'versus');
             t = t.replace(/\be\.g\.(?=\s|,)/gi, 'for example').replace(/\bi\.e\.(?=\s|,)/gi, 'that is');
+            t = t.replace(/\betc\.(?=\s|$|[,.;:!?)\]])/gi, 'et cetera').replace(/\bapprox\.(?=\s)/gi, 'approximately');
             t = t.replace(/(?<![\d.-])(\d+(?:\.\d+)?)\s*[\u2013\u2014]\s*(\d+(?:\.\d+)?)(?![\d.-])/g, '$1 to $2');
+            t = t.replace(/(?<![\d.-])(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)(?=\s+(?:minutes?|hours?|seconds?|days?|dollars?|percent|sentences?|miles?|feet|times?)\b)/gi, '$1 to $2');
             return t;
         }
         function speakText(text, key, onDone, voiceOverride) {
@@ -3349,7 +3360,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 if (cs && cs.active && cs.loaded && t.s === 'D') {
                     if (DC.speakingKey === k) { try { cmp.stop(); } catch (_) {} DC.speakingKey = null; pi.textContent = '▶'; return; }
                     stopSpeak(); DC.speakingKey = k; pi.textContent = '■';
-                    Promise.resolve(cmp.say(t.text)).catch(() => {}).finally(() => { if (DC.speakingKey === k) DC.speakingKey = null; pi.textContent = '▶'; });
+                    Promise.resolve(cmp.say(t.text, (window.__dcMood || {})[k])).catch(() => {}).finally(() => { if (DC.speakingKey === k) DC.speakingKey = null; pi.textContent = '▶'; });
                     return;
                 }
                 if (DC.speakingKey === k) { stopSpeak(); pi.textContent = '▶'; return; }
@@ -5348,7 +5359,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                         // lip-sync (same as the ▶ play button does); the plain reader has no mouth to move.
                         const cmp = window.__dcCmp, cs = cmp && cmp.state ? cmp.state() : null;
                         if (cs && cs.active && cs.loaded) { DC.speakingKey = it.k || 'hf';
-                            Promise.resolve(cmp.say(it.text)).catch(() => {}).finally(() => { if (DC.speakingKey === (it.k || 'hf')) DC.speakingKey = ''; setTimeout(next, 300); }); return; }
+                            Promise.resolve(cmp.say(it.text, (window.__dcMood || {})[it.k])).catch(() => {}).finally(() => { if (DC.speakingKey === (it.k || 'hf')) DC.speakingKey = ''; setTimeout(next, 300); }); return; }
                         if (!speakText(it.text, it.k || ('hf-' + Date.now()), () => setTimeout(next, 300))) next(); };
                     next();
                     return rest;
@@ -6366,7 +6377,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         const CLOUD_RULES = "HARD RULES: Never fabricate data. If something is not in the data or your tool results, say you don't know. "
             + "Keep replies short and direct. Use your attached tools when needed (if a task needs code/file edits, shell commands, browser work, or raw Firebase writes, say Droplet handles that). "
             + "MEMORY: to save a fact about the person, append [MEMORY:key=value] at the end of your reply. Use it for names, preferences, recurring topics.";
-        async function localSystem(brain = 'local') {   // brain: the inventory list rides only on Local (cloud brains have read-only tools, and agy's argv caps the prompt)
+        async function localSystem(brain = 'local', voiceOn = false) {   // brain: the inventory list rides only on Local (cloud brains have read-only tools, and agy's argv caps the prompt)
             const base = DC.guest ? LOCAL_SYS_GUEST : LOCAL_SYS;
             if (!DC.uid) return base;
             const read = async p => { try { const s = await get(ref(database, p)); return s.exists() ? s.val() : null; } catch (_) { return null; } };
@@ -6382,6 +6393,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const parts = [personality,
                 "You are reached inside the Droplet Console on Luis's own server. " + (DC.guest ? "The person you are talking to is a friend of Luis using his platform, not Luis." : "The person you are talking to is Luis."),   // no model talk: her character never says she is an AI
                 useCloudRules ? CLOUD_RULES : LOCAL_RULES];
+            if (voiceOn) parts.push('VOICE PLAYBACK IS ON: Write for the ear. Use short, natural sentences and everyday contractions (I\'m, don\'t, it\'s, you\'ll). Weave in a natural "oh" or "hmm" occasionally. Avoid markdown, bullet lists, or symbols.');
             if (memSum) parts.push('MEMORY SUMMARY:\n' + memSum);
             // KNOWLEDGE + JOURNAL DIGEST (1.0.312, L 11-22: "specialized in everything related to the louverse" + "talk about journal entry
             // stuff for conversation too"): optional text nodes the owner keeps under chat/bot (built on their server); the owner's own login only.
@@ -6438,11 +6450,12 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             try {
                 const hdrs = { 'Content-Type': 'application/json' };
                 if (__auth.currentUser) { try { hdrs.Authorization = 'Bearer ' + await __auth.currentUser.getIdToken(); } catch (_) {} }
+                const voiceOn = cmpVoiceOn(topic);
                 const askBot = async viaCtx2 => {
-                    const msgs = viaCtx2 ? [...hist, { role: 'user', content: prompt }] : [{ role: 'system', content: await localSystem(brain) }, ...hist, { role: 'user', content: prompt }];
+                    const msgs = viaCtx2 ? [...hist, { role: 'user', content: prompt }] : [{ role: 'system', content: await localSystem(brain, voiceOn) }, ...hist, { role: 'user', content: prompt }];
                     const ctl = new AbortController(); const tmr = setTimeout(() => ctl.abort(), 180000);
                     try { const res = await fetch(BOT_CHAT_URL, { method: 'POST', headers: hdrs, signal: ctl.signal,
-                        body: JSON.stringify({ model: MODEL, brain, stream: false, ...(viaCtx2 ? { ctx: 2 } : {}), messages: msgs }) });
+                        body: JSON.stringify({ model: MODEL, brain, stream: false, ...(viaCtx2 ? { ctx: 2 } : {}), ...(voiceOn ? { spoken: true } : {}), messages: msgs }) });
                         return await res.json(); } finally { clearTimeout(tmr); }
                 };
                 const data = await askBot(ctx2);
@@ -6497,6 +6510,11 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         // or before the first meta snapshot settles a restored unpicked 'local' target (L 2026-11-30).
         const cmpActive = () => !!(CMP.flag && DC.uid && !DC.remote && cmpTarget() === 'local' && CMP.cfg.avatarOn !== false
             && (botTabOn(DC.topic) || DC.guest || (!DC.autoLocal && (DC.userPickedTarget || DC.lastMeta))));
+        const cmpVoiceOn = topic => {
+            const t = topic == null ? (DC.topic || '') : topic;
+            const hfOn = !!(window.__dcHF && window.__dcHF.tab !== null && window.__dcHF.tab !== undefined && window.__dcHF.tab === t);
+            return !!(hfOn || autoPlayOn() || (CMP.flag && cmpActive() && CMP.cfg.voiceOn !== false));
+        };
         const cmpFb = () => import('./assets/js/firebase-init.js?v=20261011b');
         function cmpNote(t, warn, ms) {
             const n = $('#dc-av-note'); if (!n) return; n.textContent = t || ''; n.classList.toggle('warn', !!warn);
@@ -6639,12 +6657,39 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (CMP.av) { try { CMP.av.endWords(); } catch (_) {} }
             if (CMP.speaking) { CMP.speaking = false; dcRestoreAmbient(); }   // 1.0.443: the phone's other audio may play again
         }
-        function cmpSpeakable(t) {   // stage directions / links / emoji are shown, never spoken (onlinechat's speakable, trimmed); **bold** is unwrapped and spoken
-            return normSpeechTimes(cleanReply(String(t || '')).replace(/```[\s\S]*?```/g, ' ').replace(/https?:\/\/\S+/g, ' link ')
+        function cmpUnstutter(t) {   // SPOKEN text only (the bubble keeps it) - drops stuttered/drawn-out fillers while keeping natural 'oh'/'hmm'/'ah'/'um'
+            return String(t || '')
+                .replace(/(?<![\p{L}'\u2019-])(?:(?:\p{L}-)+a+h+|(?:\p{L}-)*(?:a{3,}h+|ah{3,}|e{3,}h+|eh{3,}|m{3,}|hm{3,}|u{3,}h+|uh{3,}|o{3,}h+))(?![\p{L}'\u2019-])[~.!?\u2026,]*/giu, ' ')
+                .replace(/(?<![\p{L}'\u2019-])(?:(\p{L})-(?=\1))+/giu, '')
+                .replace(/~+/g, '')
+                .replace(/\s*(?:\.{3,}|\u2026)+\s*/g, ', ')
+                .replace(/(\p{L})\1{2,}/gu, '$1$1')
+                .replace(/\s*,\s*(?!\d{3}\b)/g, ', ')
+                .replace(/,\s*(?:,\s*)+/g, ', ')
+                .replace(/\s+([,.!?])/g, '$1').replace(/([.!?])(?:\s*,)+/g, '$1').replace(/^[\s,.!?]+|[\s,]+$/g, '')
+                .replace(/\s+/g, ' ').trim();
+        }
+        function cmpSpeakable(t) {   // stage directions / links / markdown / emoji cleaned for speech; **bold** is unwrapped and spoken
+            let s = cleanReply(String(t || ''))
+                .replace(/```[\s\S]*?```/g, ' ')
+                .replace(/^[ \t]*\|?(?:[ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*:?-{3,}:?[ \t]*\|?[ \t]*$/gm, '')
+                .replace(/^#+[ \t]*/gm, '')
+                .replace(/^[ \t]*\|(.+?)\|[ \t]*$/gm, (_, row) => row.split('|').map(c => c.trim()).filter(Boolean).join(', ') + '.')
+                .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+                .replace(/https?:\/\/\S+/g, ' link ')
                 .replace(/\*\*([\s\S]{1,300}?)\*\*/g, '$1').replace(/\*[\s\S]{1,300}?\*/g, ' ').replace(/(^|\s)_[^_]{1,200}_(?=\s|[.,!?]|$)/g, ' ')
                 .replace(/[(\[]\s*([^()\[\]\d]{1,60})\s*[)\]]/g, (m, inner) => inner.trim().split(/\s+/).length <= 7 ? ' ' : m)
-                .replace(/[#>`|]+/g, ' ').replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, '').replace(/~+/g, '')
-                .replace(/\s*(?:\.{3,}|…)+\s*/g, ', ').replace(/\s+/g, ' ').trim()).replace(/\s+/g, ' ').trim();
+                .replace(/\s*(?:->|=>|\u2192|\u21d2|\u27f6)\s*/g, ' to ').replace(/\s*\u2190\s*/g, ' from ')
+                .replace(/[*_`>]+/g, '')
+                .replace(/\n+/g, '\n').replace(/([^\n.!?,;:])\n/g, '$1. ').replace(/\n/g, ' ');
+            s = normSpeechTimes(s)
+                .replace(/\b(about|around|roughly)\s+[\u2248~]\s*(?=\d)/gi, '$1 ')
+                .replace(/~\s*(?=\d)/g, 'about ').replace(/\u2248\s*/g, 'about ')
+                .replace(/(\d)\s*\u00d7\s*(?=\d)/g, '$1 by ').replace(/\s*&\s*/g, ' and ').replace(/\u00b1/g, 'plus or minus ')
+                .replace(/\s*(?:\u2014|\u2013|--|;)\s*/g, ', ')
+                .replace(/[~|\u2022\u00b7\u21b3\u25b8\u25ba\u2713\u2714\u2717\u2718]/g, ' ')
+                .replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\uFE0F\u200D]/gu, '');
+            return cmpUnstutter(s);
         }
         function cmpChunks(t, max = 520) {   // tts_svc MAX_CHARS=600: keep most replies in 1 call; split on sentence/clause/word edges, merge tiny tails
             const out = []; let cur = '';
@@ -6708,30 +6753,45 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 }, 2500);
             });
         }
-        async function cmpKokoro(text, gen, voice) {   // true = handled; false = use the device voice
+        async function cmpKokoro(text, gen, voice, delivery = CMP_MOOD_VOICE.neutral, startedAt = performance.now()) {   // true = handled; false = use the device voice
             if (CMP.denied || !CMP.audio) return false;
             let tok; try { tok = await (await cmpFb()).auth.currentUser?.getIdToken(); } catch (_) { return false; }
             if (!tok) return false;
-            const clip = async t => { const r = await fetch(TTS_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Firebase-Token': tok }, body: JSON.stringify({ text: t, voice }) });
+            const spd = delivery.speed || 1.0;
+            const clip = async t => { const r = await fetch(TTS_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Firebase-Token': tok }, body: JSON.stringify({ text: t, voice, speed: spd }) });
                 if (r.status === 403) { CMP.denied = true; throw new Error('not allowed'); } if (!r.ok) throw new Error('HTTP ' + r.status);
                 const b = await r.blob(); if (!b.size) throw new Error('empty clip'); return URL.createObjectURL(b); };
             const parts = cmpChunks(text); let next = clip(parts[0]);
             for (let i = 0; i < parts.length; i++) {
-                let url; try { url = await next; } catch (e) { console.warn('[companion] kokoro err:', e && e.message); if (i === 0) return false; if (gen === CMP.gen) await cmpDevice(parts.slice(i).join(' '), gen); return true; }
+                let url; try { url = await next; } catch (e) { console.warn('[companion] kokoro err:', e && e.message); if (i === 0) return false; if (gen === CMP.gen) await cmpDevice(parts.slice(i).join(' '), gen, delivery, startedAt); return true; }
                 if (gen !== CMP.gen) { URL.revokeObjectURL(url); return true; }
                 if (i + 1 < parts.length) { next = clip(parts[i + 1]); next.catch(() => {}); }
+                if (i === 0 && delivery.delayMs > 0) {
+                    const rem = delivery.delayMs - (performance.now() - startedAt);
+                    if (rem > 0) {
+                        await new Promise(r => setTimeout(r, rem));
+                        if (gen !== CMP.gen) { URL.revokeObjectURL(url); return true; }
+                    }
+                }
                 const ok = await cmpPlay(url, gen, parts[i]); URL.revokeObjectURL(url);
                 if (gen !== CMP.gen) return true; if (!ok && i === 0) return false;
             }
             return true;
         }
-        function cmpDevice(text, gen) {
+        async function cmpDevice(text, gen, delivery = CMP_MOOD_VOICE.neutral, startedAt = performance.now()) {
+            if (delivery.delayMs > 0) {
+                const rem = delivery.delayMs - (performance.now() - startedAt);
+                if (rem > 0) {
+                    await new Promise(r => setTimeout(r, rem));
+                    if (gen !== CMP.gen) return false;
+                }
+            }
             return new Promise(res => {
                 if (!('speechSynthesis' in window) || !window.SpeechSynthesisUtterance) return res(false);
                 try { speechSynthesis.cancel(); } catch (_) {}
                 const u = new SpeechSynthesisUtterance(text), pick = (cmpDef(CMP.key) || CMP_AV[CMP_DEFAULT]).dv;
                 const vs = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang));
-                u.voice = vs.find(v => pick.test(v.name)) || vs.find(v => v.default) || vs[0] || null; u.rate = 1.02;
+                u.voice = vs.find(v => pick.test(v.name)) || vs.find(v => v.default) || vs[0] || null; u.rate = delivery.speed || 1.02;
                 const words = text.split(/\s+/).filter(Boolean); let wi = 0, timer = null, wd = null, settled = false;
                 const feed = () => { if (gen !== CMP.gen || wi >= words.length) { if (CMP.av) CMP.av.endWords(); return; }
                     const w = words[wi++], dur = 0.09 + w.length * 0.062; if (CMP.av) CMP.av.pushWord(w, dur); timer = setTimeout(feed, dur * 1000); };
@@ -6744,9 +6804,24 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         // 1.0.356: the mood she tagged herself ([MOOD:x], returned by the server under ctx 2) -> the rig's own expressions; no tag = the old guess
         const CMP_MOOD_MAP = { happy: ['happy', 0.9], warm: ['happy', 0.65], flirty: ['happy', 0.8], excited: ['surprised', 0.85], surprised: ['surprised', 1],
             embarrassed: ['surprised', 0.55], thinking: ['thinking', 0.85], competitive: ['thinking', 0.6], sleepy: ['neutral', 1], sad: ['thinking', 0.5], neutral: ['neutral', 1] };
+        const CMP_MOOD_VOICE = {
+            sleepy:      { speed: 0.88, delayMs: 0 },
+            sad:         { speed: 0.90, delayMs: 150 },
+            thinking:    { speed: 0.96, delayMs: 420 },
+            flirty:      { speed: 0.96, delayMs: 0 },
+            warm:        { speed: 0.97, delayMs: 0 },
+            embarrassed: { speed: 0.98, delayMs: 150 },
+            happy:       { speed: 1.02, delayMs: 0 },
+            competitive: { speed: 1.05, delayMs: 0 },
+            surprised:   { speed: 1.08, delayMs: 0 },
+            excited:     { speed: 1.12, delayMs: 0 },
+            neutral:     { speed: 1.00, delayMs: 0 },
+        };
+        const cmpMoodDelivery = mood => CMP_MOOD_VOICE[String(mood || '').toLowerCase()] || CMP_MOOD_VOICE.neutral;
         async function cmpSay(text, mood) {
             cmpStopSpeaking();
             const gen = CMP.gen, clean = cmpSpeakable(text), m = CMP_MOOD_MAP[mood] || cmpMood(text);
+            const delivery = cmpMoodDelivery(mood), startedAt = performance.now();
             if (CMP.av) CMP.av.setExpression(m[0], m[1]);
             if (!clean || CMP.cfg.voiceOn === false) return;
             cmpEnsureAudio();
@@ -6755,9 +6830,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             CMP.speaking = true;
             if (!(window.__dcHF && window.__dcHF.tab !== null && window.__dcHF.tab !== undefined)) dcAudioSession('playback');
             try {
-                let ok = await cmpKokoro(clean, gen, voice);
+                let ok = await cmpKokoro(clean, gen, voice, delivery, startedAt);
                 if (gen !== CMP.gen) return;
-                if (!ok) await cmpDevice(clean, gen);
+                if (!ok) await cmpDevice(clean, gen, delivery, startedAt);
             } finally { if (gen === CMP.gen) { CMP.speaking = false; dcRestoreAmbient(); } }
             setTimeout(() => { if (gen === CMP.gen && CMP.av) CMP.av.setExpression('neutral', 1); }, 1800);
         }
@@ -7172,7 +7247,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const ts = $('#dc-chat-target'); if (ts) ts.addEventListener('change', () => cmpSync());
             addEventListener('dc-topic', () => cmpSync()); addEventListener('dc-tabmodels', () => cmpSync());   // 1.0.292 bot tab
         })(0);
-        window.__dcCmp = { state: () => ({ flag: CMP.flag, active: cmpActive(), key: CMP.key, loaded: !!CMP.av, cfg: Object.assign({}, CMP.cfg), acct2d: CMP.acct2d.slice(), acct3d: CMP.acct3d.slice(), front: CMP.front }), say: t => cmpSay(t), stop: () => cmpStopSpeaking(), flagReset: () => { CMP.needReset = true; }, front: on => cmpSetFront(on), preview: o => { Object.assign(CMP.cfg, o || {}); cmpSync(); } };   // test hooks (preview = change the settings on this page only, saves nothing)
+        window.__dcCmp = { state: () => ({ flag: CMP.flag, active: cmpActive(), key: CMP.key, loaded: !!CMP.av, cfg: Object.assign({}, CMP.cfg), acct2d: CMP.acct2d.slice(), acct3d: CMP.acct3d.slice(), front: CMP.front }), say: (t, mood) => cmpSay(t, mood), stop: () => cmpStopSpeaking(), flagReset: () => { CMP.needReset = true; }, front: on => cmpSetFront(on), preview: o => { Object.assign(CMP.cfg, o || {}); cmpSync(); } };   // test hooks (preview = change the settings on this page only, saves nothing)
         // ---- OFFLINE OUTBOX (2026-09-19, L) -------------------------------------------
         // Firebase holds writes while the page lives, but a reload or a closed tab drops them.
         // On a phone that is the normal case. So: when the browser says we are offline, the
