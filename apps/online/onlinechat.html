@@ -4,7 +4,7 @@
 <head>
   <script>(function(){try{if(localStorage.getItem("ss-theme")==="light")document.documentElement.classList.add("light");var c=localStorage.getItem("oc-colors");if(c==="burgundy"||c==="gray")document.documentElement.classList.add("c-"+c)}catch(e){}})();</script>  <!-- saved light/dark + colour set (1.6.0) before first paint (2026-10-01) -->
     <meta charset="UTF-8">
-    <meta name="version" content="1.6.26">
+    <meta name="version" content="1.6.27">
     <title>Live Chat</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <!-- 1.6.x PWA (like the console): Safari share -> Add to Home Screen opens full screen -->
@@ -1628,6 +1628,7 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
             const wrap = document.createElement('div');
             wrap.dataset.key = key;
             wrap.classList.add('msg-wrap', cls);
+            if (isBot && msg.mood) { wrap.dataset.mood = msg.mood; queueMicrotask(() => moodFaceApply(wrap)); }
 
             // avatar
             const av = document.createElement('div');
@@ -2036,8 +2037,40 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
             return scene || 'full body, standing, forest glade, magical light';
         }
 
+        // MOOD FACES: an account may keep face pictures for its assistant in its own Storage folder
+        // {uid}/chat/bot/avatar/<key>/expr/ (manifest.json: { faces: [names], moods: { <reply mood>: <face name> } }).
+        // When they exist, the small picture on each reply shows the face for that reply's mood. The files are private
+        // to the signed-in account (per-uid Storage rule). No folder, signed out, or a failed read = nothing changes.
+        const moodFaces = {}; let moodFaceMap = {};
+        function moodFaceApply(one) {
+            (one ? [one] : [...document.querySelectorAll('.msg-wrap[data-mood]')]).forEach(w => {
+                const src = moodFaces[moodFaceMap[w.dataset.mood] || w.dataset.mood], el = w.querySelector('.bot-av');
+                if (!src || !el) return;
+                el.dataset.moodFace = '1'; el.textContent = '';
+                el.style.backgroundImage = `url(${src})`; el.style.backgroundSize = '175%'; el.style.backgroundPosition = 'center 16%';
+            });
+        }
+        async function moodFacesLoad(uid) {
+            try {
+                const k = (await get(ref(database, `${uid}/chat/bot/avatar`))).val();
+                if (typeof k !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(k)) return;
+                const base = `${uid}/chat/bot/avatar/${k}/expr/`;
+                const man = JSON.parse(await (await getBlob(storageRef(storage, base + 'manifest.json'))).text());
+                const names = (man.faces || []).slice(0, 12).filter(f => /^[a-z0-9_-]{1,30}$/.test(f));
+                await Promise.all(names.map(async f => { moodFaces[f] = URL.createObjectURL(await getBlob(storageRef(storage, base + f + '.png'))); }));
+                moodFaceMap = man.moods || {};
+                moodFaceApply();
+            } catch { }
+        }
+        onAuthStateChanged(auth, u => {
+            for (const f in moodFaces) { URL.revokeObjectURL(moodFaces[f]); delete moodFaces[f]; }
+            moodFaceMap = {};
+            if (u) moodFacesLoad(u.uid);
+        });
+
         function applyBotAvatar() {
             document.querySelectorAll('.bot-av').forEach(el => {
+                if (el.dataset.moodFace) return;
                 el.style.backgroundImage = `url(${botAvatarSrc})`;
                 el.style.backgroundSize = 'cover';
                 el.style.backgroundPosition = 'center top';
