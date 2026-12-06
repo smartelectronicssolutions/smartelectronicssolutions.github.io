@@ -4,7 +4,7 @@
 <head>
   <script>(function(){try{if(localStorage.getItem("ss-theme")==="light")document.documentElement.classList.add("light");var c=localStorage.getItem("oc-colors");if(c==="burgundy"||c==="gray")document.documentElement.classList.add("c-"+c)}catch(e){}})();</script>  <!-- saved light/dark + colour set (1.6.0) before first paint (2026-10-01) -->
     <meta charset="UTF-8">
-    <meta name="version" content="1.6.27">
+    <meta name="version" content="1.6.28">
     <title>Live Chat</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <!-- 1.6.x PWA (like the console): Safari share -> Add to Home Screen opens full screen -->
@@ -1597,6 +1597,7 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
                 parts.push(`CURRENT USER: guest (not logged in). Only public data is available.\nTODAY'S DATE: ${today}`);
             }
             if (hasData) parts.push('DATA MODE: Data is loaded below. You may use up to 10 lines to answer — one item per line, no bullets or numbers. Keep your character voice but prioritize completeness. Still end with [MOOD:X]. Do NOT say you cannot find data that is clearly present above.');
+            if (isVoiceOn()) parts.push('VOICE PLAYBACK IS ON: Write for the ear. Use short, natural sentences and everyday contractions (I\'m, don\'t, it\'s, you\'ll). Weave in a natural "oh" or "hmm" occasionally. Avoid markdown, bullet lists, or symbols.');
             parts.push(getSystemTail());
             if (memory) parts.push(memory);
             if (schema) parts.push(schema);
@@ -1828,6 +1829,7 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
 
                 const hdrs = { 'Content-Type': 'application/json' };
                 if (currentUser) { try { hdrs.Authorization = 'Bearer ' + await currentUser.getIdToken(); } catch { } }
+                const voiceOn = isVoiceOn();
                 const sendChat = async viaCtx2 => {
                     const msgs = viaCtx2 ? chatHistory : [{ role: 'system', content: await buildContext(question) }, ...chatHistory];
                     const ctl = new AbortController();
@@ -1835,7 +1837,7 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
                     try {
                         const res = await fetch(OLLAMA_URL, {
                             method: 'POST', headers: hdrs, signal: ctl.signal,
-                            body: JSON.stringify({ model: BOT_MODEL, brain: BOT_BRAIN, stream: false, ...(viaCtx2 ? { ctx: 2 } : {}), messages: msgs })
+                            body: JSON.stringify({ model: BOT_MODEL, brain: BOT_BRAIN, stream: false, ...(viaCtx2 ? { ctx: 2 } : {}), ...(voiceOn ? { spoken: true } : {}), messages: msgs })
                         });
                         if (!res.ok) throw new Error(`HTTP ${res.status}`);
                         return await res.json();
@@ -2763,6 +2765,7 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
             audio: null, actx: null, analyser: null, unlocked: false, gen: 0, speaking: false, stopCb: null,
             kokoroDenied: false, loadId: 0, rec: null, listening: false, recErr: null, awaiting: false,
         };
+        const isVoiceOn = () => !!(VS.speak || (window.__ocHF && window.__ocHF.on));
         const $v = id => document.getElementById(id);
         const micBtn = $v('mic-btn'), interimEl = $v('voice-interim'), avStage = $v('av-stage'), avPane = $v('avatar-bg'), mainEl = document.querySelector('main.voice-main');
         const avStatusEl = $v('av-status');
@@ -2803,27 +2806,138 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
 
         // ---- text -> speakable chunks ----
         // SPOKEN text only (the bubble keeps it) - stuttered/drawn-out interjections
-        // (A-ah, Ahh, Mmm~, Ehh, Hmm, Uhh, Ooh) dropped; 'H-hey' -> 'hey'; '...' -> comma pause; 'sooooo' -> 'soo'. 'Oh'/'Ah'/'um' stay.
+        // (A-ah, H-hey, Ahhh, Mmmm~, Ehhh, Hmmm, Uhhh, Ohhh) dropped/cleaned; '...' -> comma pause; 'sooooo' -> 'soo'. Natural 'oh'/'hmm'/'ah'/'um' stay.
         function unstutter(t) {
             return String(t || '')
-                .replace(/(?<![\p{L}'\u2019-])(?:(?:\p{L}-)+a+h+|(?:\p{L}-)*(?:a{2,}h+|ah{2,}|e{2,}h+|eh{2,}|m{2,}|hm{2,}|u{2,}h+|uh{2,}|o{2,}h+))(?![\p{L}'\u2019-])[~.!?\u2026,]*/giu, ' ')
+                .replace(/(?<![\p{L}'\u2019-])(?:(?:\p{L}-)+a+h+|(?:\p{L}-)*(?:a{3,}h+|ah{3,}|e{3,}h+|eh{3,}|m{3,}|hm{3,}|u{3,}h+|uh{3,}|o{3,}h+))(?![\p{L}'\u2019-])[~.!?\u2026,]*/giu, ' ')
                 .replace(/(?<![\p{L}'\u2019-])(?:(\p{L})-(?=\1))+/giu, '')
                 .replace(/~+/g, '')
                 .replace(/\s*(?:\.{3,}|\u2026)+\s*/g, ', ')
                 .replace(/(\p{L})\1{2,}/gu, '$1$1')
-                .replace(/\s+([,.!?])/g, '$1').replace(/([,.!?])(?:\s*,)+/g, '$1').replace(/^[\s,.!?]+|[\s,]+$/g, '')
+                .replace(/\s*,\s*/g, ', ')
+                .replace(/,\s*(?:,\s*)+/g, ', ')
+                .replace(/\s+([,.!?])/g, '$1').replace(/([.!?])(?:\s*,)+/g, '$1').replace(/^[\s,.!?]+|[\s,]+$/g, '')
                 .replace(/\s+/g, ' ').trim();
         }
+        // Static English speech normalizer for times, dates, currency, percentages, short forms, and spoken punctuation.
+        function normSpeechText(s) {
+            const MON = ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+            const MDAY = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+            const WDAY = { sun: 'Sunday', mon: 'Monday', tue: 'Tuesday', tues: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', thur: 'Thursday', thurs: 'Thursday', fri: 'Friday', sat: 'Saturday' };
+            const TZ = { EST: 'Eastern', EDT: 'Eastern', CST: 'Central', CDT: 'Central', MST: 'Mountain', MDT: 'Mountain', PST: 'Pacific', PDT: 'Pacific' };
+            const ord = n => { const k = n % 100; return n + (k >= 11 && k <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'); };
+            const trimNum = n => String(n).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+            const cleanAp = ap => ap ? ap.replace(/\./g, '').toUpperCase() : '';
+            const fmt12 = (h, m, ap, inRange) => {
+                const hh = parseInt(h, 10), mm = m === undefined || m === '' ? 0 : parseInt(m, 10), a = cleanAp(ap);
+                const minPart = mm === 0 ? (a || inRange ? '' : " o'clock") : (mm < 10 ? ` oh ${mm}` : ` ${mm}`);
+                return `${hh}${minPart}${a ? ' ' + a : ''}`;
+            };
+            const to12 = (h, m) => { const hh = parseInt(h, 10); return { h: hh % 12 || 12, m: parseInt(m, 10), ap: hh >= 12 ? 'PM' : 'AM' }; };
+            const validMD = (m, d) => { const mi = parseInt(m, 10), di = parseInt(d, 10); return mi >= 1 && mi <= 12 && di >= 1 && di <= MDAY[mi]; };
+            const fmtMD = (m, d, y) => `${MON[parseInt(m, 10)]} ${ord(parseInt(d, 10))}${y ? ', ' + (y.length === 2 ? '20' + y : y) : ''}`;
+            let t = String(s || '');
+            t = t.replace(/\b((?:19|20)\d{2})-(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])[T ]([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?\b/g,
+                (all, y, mo, d, h, m, tz) => { if (!validMD(mo, d)) return all; const p = to12(h, m); return `${fmtMD(mo, d, y)} at ${fmt12(p.h, p.m, p.ap, false)}${tz === 'Z' ? ' UTC' : ''}`; });
+            t = t.replace(/\b((?:19|20)\d{2})-(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])\s*[-\u2013\u2014]\s*((?:19|20)\d{2})-(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])\b/g,
+                (all, y1, m1, d1, y2, m2, d2) => (validMD(m1, d1) && validMD(m2, d2)) ? `${fmtMD(m1, d1, y1)} to ${fmtMD(m2, d2, y2)}` : all);
+            t = t.replace(/\b((?:19|20)\d{2})-(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])\b/g,
+                (all, y, mo, d) => validMD(mo, d) ? fmtMD(mo, d, y) : all);
+            t = t.replace(/(?<![\d/])(0?[1-9]|1[0-2])\/(0?[1-9]|[12]\d|3[01])\/((?:19|20)?\d{2})\b(?!\/)/g,
+                (all, mo, d, y) => validMD(mo, d) ? fmtMD(mo, d, y) : all);
+            t = t.replace(/(?<![\d/])(0?[1-9]|1[0-2])\/(0?[1-9]|[12]\d|3[01])\s*[-\u2013\u2014]\s*(0?[1-9]|1[0-2])\/(0?[1-9]|[12]\d|3[01])(?![\d/])/g,
+                (all, m1, d1, m2, d2) => (validMD(m1, d1) && validMD(m2, d2)) ? `${fmtMD(m1, d1)} to ${fmtMD(m2, d2)}` : all);
+            t = t.replace(/\b(Sun|Mon|Tues?|Wed|Thurs?|Fri|Sat)\.?\s+(0?[1-9]|1[0-2])\/(0?[1-9]|[12]\d|3[01])(?![\d/])/gi,
+                (all, wd, mo, d) => validMD(mo, d) ? `${WDAY[wd.toLowerCase()]}, ${fmtMD(mo, d)}` : all);
+            const FRAC_NO = /^(?:1\/2|1\/3|2\/3|1\/4|3\/4)$/;
+            t = t.replace(/(?<![\d/])(0?[1-9]|1[0-2])\/(0?[1-9]|[12]\d|3[01])(?![\d/])(?=\s|$|[,.;:!?)\]])/g,
+                (all, mo, d, off, str) => {
+                    if (!validMD(mo, d) || parseInt(mo, 10) === parseInt(d, 10)) return all;
+                    const after = str.slice(off + all.length, off + all.length + 24);
+                    if (/^\s*(?:in|inch|inches|ft|px|mm|cm|gb|mb|tb|kb|passed|ok|done|wired|blocks?|files?|items?|complete|total|evals?|tests?)\b/i.test(after)) return all;
+                    const before = str.slice(Math.max(0, off - 18), off);
+                    if (FRAC_NO.test(`${parseInt(mo, 10)}/${parseInt(d, 10)}`) && !/\b(?:on|by|from|since|until|through|before|after|for|due|date|day|week)\s+$/i.test(before)) return all;
+                    return fmtMD(mo, d);
+                });
+            t = t.replace(/(?<![a-zA-Z\d._:/-])(1[0-2]|0?[1-9])(?::([0-5]\d))?(?:\s*(a\.?m\.?|p\.?m\.?))?(?:\s*[-\u2013\u2014]\s*|\s+to\s+)(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)(?![a-zA-Z\d:])/gi,
+                (_, h1, m1, ap1, h2, m2, ap2) => `${fmt12(h1, m1, ap1, true)} to ${fmt12(h2, m2, ap2, false)}`);
+            t = t.replace(/(?<![a-zA-Z\d._:/-])([01]?\d|2[0-3]):([0-5]\d)(?:\s*[-\u2013\u2014]\s*|\s+to\s+)([01]?\d|2[0-3]):([0-5]\d)(?![:\d])/g,
+                (_, h1, m1, h2, m2) => {
+                    const is24 = parseInt(h1, 10) >= 13 || parseInt(h2, 10) >= 13 || parseInt(h1, 10) === 0 || parseInt(h2, 10) === 0 || h1.startsWith('0') || h2.startsWith('0');
+                    if (is24) {
+                        const a = to12(h1, m1), b = to12(h2, m2);
+                        return `${fmt12(a.h, a.m, a.ap === b.ap ? '' : a.ap, true)} to ${fmt12(b.h, b.m, b.ap, false)}`;
+                    }
+                    return `${fmt12(h1, m1, '', true)} to ${fmt12(h2, m2, '', true)}`;
+                });
+            t = t.replace(/(?<![a-zA-Z\d._:/-])(1[0-2]|0?[1-9]):([0-5]\d)(?::[0-5]\d)?\s*(a\.?m\.?|p\.?m\.?)(?![a-zA-Z\d:])/gi,
+                (_, h, m, ap) => fmt12(h, m, ap, false));
+            t = t.replace(/(?<![a-zA-Z\d._:/-])(1[0-2]|0?[1-9])\s*(a\.?m\.?|p\.?m\.?)(?![a-zA-Z\d:])/gi,
+                (_, h, ap) => `${parseInt(h, 10)} ${cleanAp(ap)}`);
+            t = t.replace(/(?<![a-zA-Z\d._:/-])([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?![:\da-fA-F])/g,
+                (_, h, m) => {
+                    const hi = parseInt(h, 10);
+                    if (hi >= 13 || hi === 0 || h.startsWith('0')) { const p = to12(h, m); return fmt12(p.h, p.m, p.ap, false); }
+                    return fmt12(h, m, '', false);
+                });
+            t = t.replace(/\b(EST|EDT|CST|CDT|MST|MDT|PST|PDT)\b/g, (_, z) => TZ[z]);
+            t = t.replace(/(\b(?:AM|PM|o'clock))\s+ET\b/g, '$1 Eastern');
+            // Currency and percentages
+            t = t.replace(/\$(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d{2}))?\b/g, (_, whole, cents) => {
+                const w = whole.replace(/,/g, '');
+                const dw = `${whole} ${w === '1' ? 'dollar' : 'dollars'}`;
+                if (!cents || cents === '00') return dw;
+                const c = parseInt(cents, 10);
+                return `${dw} and ${c} ${c === 1 ? 'cent' : 'cents'}`;
+            });
+            t = t.replace(/(\d+(?:\.\d+)?)\s*%/g, (_, n) => `${trimNum(n)} percent`);
+            // Durations & units
+            t = t.replace(/(?<![$\da-zA-Z_.])(\d+)d(?=\s*\d+\s*h\b)/g, (_, n) => `${n} ${n === '1' ? 'day' : 'days'}`);
+            t = t.replace(/(?<![$\da-zA-Z_.])(\d+(?:\.\d+)?)\s*(?:hrs?|h)(?![a-zA-Z0-9_/-]|\.[a-zA-Z0-9])/g, (_, n) => { const v = trimNum(n); return `${v} ${v === '1' ? 'hour' : 'hours'}`; });
+            t = t.replace(/(?<![$\da-zA-Z_.])(\d+(?:\.\d+)?)\s*mins?(?![a-zA-Z0-9_/-]|\.[a-zA-Z0-9])/gi, (_, n) => { const v = trimNum(n); return `${v} ${v === '1' ? 'minute' : 'minutes'}`; });
+            t = t.replace(/(?<![$\da-zA-Z_.])(\d+)m(?![a-zA-Z0-9_/-]|\.[a-zA-Z0-9])/g, (_, n) => `${n} ${n === '1' ? 'minute' : 'minutes'}`);
+            t = t.replace(/(?<![$\da-zA-Z_.])(\d+(?:\.\d+)?)\s*ms(?![a-zA-Z0-9_/-]|\.[a-zA-Z0-9])/gi, (_, n) => `${trimNum(n)} milliseconds`);
+            t = t.replace(/(?<![$\da-zA-Z_.])(\d+(?:\.\d+)?)\s*secs?(?![a-zA-Z0-9_/-]|\.[a-zA-Z0-9])/gi, (_, n) => { const v = trimNum(n); return `${v} ${v === '1' ? 'second' : 'seconds'}`; });
+            t = t.replace(/(?<![$'a-zA-Z\d_.])(\d+(?:\.\d+)?)\s*s(?![a-zA-Z0-9_/-]|\.[a-zA-Z0-9])/g, (all, n) => {
+                if (/^\d{4,}$/.test(n)) return all;
+                const v = trimNum(n); return `${v} ${v === '1' ? 'second' : 'seconds'}`;
+            });
+            t = t.replace(/\b(Sun|Sat)(?:\.(?=\s+[a-z0-9]))?(?=\s*(?:[-\u2013\u2014/]\s*(?:Sun|Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat|Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)|\d|Travel|Work|Labor|AM|PM|morning|afternoon|evening|night)\b)/g, (_, w) => WDAY[w.toLowerCase()]);
+            t = t.replace(/\b(Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri)(?:\.(?=\s+[a-z0-9]))?(?=\s|$|[,.;:!?)\]\-\u2013\u2014/])/g, (_, w) => WDAY[w.toLowerCase()]);
+            // Short forms & symbols
+            t = t.replace(/(\d+(?:\.\d+)?)\s*\u00b0\s*([CF])\b/g, (_, n, u) => `${n} degrees ${u === 'C' ? 'Celsius' : 'Fahrenheit'}`);
+            t = t.replace(/\u00b0/g, ' degrees');
+            t = t.replace(/\bw\/o\b/gi, 'without').replace(/\bw\/(?=\s)/gi, 'with');
+            t = t.replace(/\bvs\.?(?=\s|$|[,.;:!?)\]])/gi, 'versus');
+            t = t.replace(/\be\.g\.(?=\s|,)/gi, 'for example').replace(/\bi\.e\.(?=\s|,)/gi, 'that is');
+            t = t.replace(/\betc\.(?=\s|$|[,.;:!?)\]])/gi, 'et cetera').replace(/\bapprox\.(?=\s)/gi, 'approximately');
+            t = t.replace(/(?<![\d.-])(\d+(?:\.\d+)?)\s*[\u2013\u2014]\s*(\d+(?:\.\d+)?)(?![\d.-])/g, '$1 to $2');
+            t = t.replace(/(?<![\d.-])(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)(?=\s+(?:minutes?|hours?|seconds?|days?|dollars?|percent|sentences?|miles?|feet|times?)\b)/gi, '$1 to $2');
+            return t;
+        }
         function speakable(t) {
-            return unstutter(String(t || '')
+            let s = String(t || '')
+                .replace(/^[ \t]*\|?(?:[ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*:?-{3,}:?[ \t]*\|?[ \t]*$/gm, '')
+                .replace(/^#+[ \t]*/gm, '')
+                .replace(/^[ \t]*\|(.+?)\|[ \t]*$/gm, (_, row) => row.split('|').map(c => c.trim()).filter(Boolean).join(', ') + '.')
+                .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
                 .replace(/https?:\/\/\S+/g, ' link ')
                 // stage directions are shown but never spoken : *...* / **...** / _..._ any length,
                 // and SHORT (...) / [...] asides that read like actions (no digits, <= 7 words) - longer parentheses are real content
                 .replace(/\*\*[\s\S]{1,300}?\*\*/g, ' ').replace(/\*[\s\S]{1,300}?\*/g, ' ')
                 .replace(/(^|\s)_[^_]{1,200}_(?=\s|[.,!?]|$)/g, ' ')
                 .replace(/[(\[]\s*([^()\[\]\d]{1,60})\s*[)\]]/g, (m, inner) => inner.trim().split(/\s+/).length <= 7 ? ' ' : m)
-                .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, '')
-                .replace(/~+/g, '').replace(/\s+/g, ' ').trim());
+                .replace(/[*_`>]+/g, '')
+                .replace(/\n+/g, '\n').replace(/([^\n.!?,;:])\n/g, '$1. ').replace(/\n/g, ' ');
+            s = normSpeechText(s)
+                .replace(/\b(about|around|roughly)\s+[\u2248~]\s*(?=\d)/gi, '$1 ')
+                .replace(/~\s*(?=\d)/g, 'about ').replace(/\u2248\s*/g, 'about ')
+                .replace(/\s*(?:->|=>|\u2192|\u21d2|\u27f6)\s*/g, ' to ').replace(/\s*\u2190\s*/g, ' from ')
+                .replace(/(\d)\s*\u00d7\s*(?=\d)/g, '$1 by ').replace(/\s*&\s*/g, ' and ').replace(/\u00b1/g, 'plus or minus ')
+                .replace(/\s*(?:\u2014|\u2013|--|;)\s*/g, ', ')
+                .replace(/[~|\u2022\u00b7\u21b3\u25b8\u25ba\u2713\u2714\u2717\u2718]/g, ' ')
+                .replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\uFE0F\u200D]/gu, '');
+            return unstutter(s);
         }
         function chunks(t, max = 280) {
             const out = []; let cur = '';
@@ -2837,6 +2951,20 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
         }
         const avatarDef = () => avDef(VS.avatarKey) || AVATARS[DEFAULT_AVATAR];
         const MOOD_EXPR = { happy: ['happy', 0.6], excited: ['happy', 1], flirty: ['happy', 0.7], thinking: ['thinking', 0.8], sleepy: ['neutral', 1] };
+        const MOOD_VOICE = {
+            sleepy:      { speed: 0.88, delayMs: 0 },
+            sad:         { speed: 0.90, delayMs: 150 },
+            thinking:    { speed: 0.96, delayMs: 420 },
+            flirty:      { speed: 0.96, delayMs: 0 },
+            warm:        { speed: 0.97, delayMs: 0 },
+            embarrassed: { speed: 0.98, delayMs: 150 },
+            happy:       { speed: 1.02, delayMs: 0 },
+            competitive: { speed: 1.05, delayMs: 0 },
+            surprised:   { speed: 1.08, delayMs: 0 },
+            excited:     { speed: 1.12, delayMs: 0 },
+            neutral:     { speed: 1.00, delayMs: 0 },
+        };
+        const moodDelivery = mood => MOOD_VOICE[String(mood || '').toLowerCase()] || MOOD_VOICE.neutral;
         function setExpr(name, amt) { if (VS.av) VS.av.setExpression(name, amt == null ? 1 : amt); }
 
         // ---- speaking ----
@@ -2848,8 +2976,8 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
             if (VS.av) VS.av.endWords();
             VS.speaking = false;
         }
-        async function fetchClip(text, tok, voice) {
-            const r = await fetch(TTS_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Firebase-Token': tok }, body: JSON.stringify({ text, voice }) });
+        async function fetchClip(text, tok, voice, speed = 1.0) {
+            const r = await fetch(TTS_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Firebase-Token': tok }, body: JSON.stringify({ text, voice, speed }) });
             if (r.status === 403) { VS.kokoroDenied = true; throw new Error('not allowed'); }
             if (!r.ok) throw new Error('HTTP ' + r.status);
             const b = await r.blob(); if (!b.size) throw new Error('empty clip');
@@ -2866,22 +2994,29 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
                 a.play().catch(() => { vStatus('Audio is blocked until you tap the page once.', true); done(false); });
             });
         }
-        async function kokoroSay(text, gen) {   // true = handled (played or interrupted); false = use the fallback
+        async function kokoroSay(text, gen, delivery = MOOD_VOICE.neutral, startedAt = performance.now()) {   // true = handled (played or interrupted); false = use the fallback
             if (!currentUser || VS.kokoroDenied || !VS.audio) return false;
             let tok; try { tok = await currentUser.getIdToken(); } catch { return false; }
-            const parts = chunks(text), voice = avatarDef().voice;
-            let next = fetchClip(parts[0], tok, voice);
+            const parts = chunks(text), voice = avatarDef().voice, spd = delivery.speed || 1.0;
+            let next = fetchClip(parts[0], tok, voice, spd);
             for (let i = 0; i < parts.length; i++) {
                 let url;
                 try { url = await next; }
                 catch (e) {
                     vStatus(VS.kokoroDenied ? 'The server voice isn\'t available for this account - using this device\'s voice.' : 'Server voice unavailable (' + e.message + ') - using this device\'s voice.', true);
                     if (i === 0) return false;
-                    if (gen === VS.gen) await deviceSay(parts.slice(i).join(' '), gen);
+                    if (gen === VS.gen) await deviceSay(parts.slice(i).join(' '), gen, delivery, startedAt);
                     return true;
                 }
                 if (gen !== VS.gen) { URL.revokeObjectURL(url); return true; }
-                if (i + 1 < parts.length) { next = fetchClip(parts[i + 1], tok, voice); next.catch(() => { }); }
+                if (i + 1 < parts.length) { next = fetchClip(parts[i + 1], tok, voice, spd); next.catch(() => { }); }
+                if (i === 0 && delivery.delayMs > 0) {
+                    const rem = delivery.delayMs - (performance.now() - startedAt);
+                    if (rem > 0) {
+                        await new Promise(r => setTimeout(r, rem));
+                        if (gen !== VS.gen) { URL.revokeObjectURL(url); return true; }
+                    }
+                }
                 const ok = await playUrl(url, gen);
                 URL.revokeObjectURL(url);
                 if (gen !== VS.gen) return true;
@@ -2889,14 +3024,21 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
             }
             return true;
         }
-        function deviceSay(text, gen) {
+        async function deviceSay(text, gen, delivery = MOOD_VOICE.neutral, startedAt = performance.now()) {
+            if (delivery.delayMs > 0) {
+                const rem = delivery.delayMs - (performance.now() - startedAt);
+                if (rem > 0) {
+                    await new Promise(r => setTimeout(r, rem));
+                    if (gen !== VS.gen) return false;
+                }
+            }
             return new Promise(res => {
                 if (!('speechSynthesis' in window) || !window.SpeechSynthesisUtterance) { vStatus('No voice in this browser - replies stay text.', true); return res(false); }
                 try { speechSynthesis.cancel(); } catch { }
                 const u = new SpeechSynthesisUtterance(text);
                 const vs = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)), pick = avatarDef().deviceVoice;
                 u.voice = vs.find(v => pick.test(v.name)) || vs.find(v => v.default) || vs[0] || null;
-                u.rate = 1.02;
+                u.rate = delivery.speed || 1.02;
                 const words = text.split(/\s+/).filter(Boolean); let wi = 0, timer = null, watchdog = null, settled = false;
                 const feed = () => {   // text-timed mouth (works where onboundary doesn't fire, e.g. iOS)
                     if (gen !== VS.gen || wi >= words.length) { if (VS.av) VS.av.endWords(); return; }
@@ -2916,15 +3058,16 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
         async function speakReply(text, mood) {
             stopSpeaking();
             const gen = VS.gen, clean = speakable(text);
+            const delivery = moodDelivery(mood), startedAt = performance.now();
             const m = MOOD_EXPR[mood] || ['neutral', 1]; setExpr(m[0], m[1]);
             const hf = window.__ocHF;
             if (!clean) { if (hf && hf.on) hf.afterReply(); return; }
             if (hf && hf.on) hf.speaking();     // 1.6.25: hands-free closes its mic while the reply is read
             VS.speaking = true; stopListening();
             ensureAudio();
-            let ok = await kokoroSay(clean, gen);
+            let ok = await kokoroSay(clean, gen, delivery, startedAt);
             if (gen !== VS.gen) return;
-            if (!ok) ok = await deviceSay(clean, gen);
+            if (!ok) ok = await deviceSay(clean, gen, delivery, startedAt);
             if (gen !== VS.gen) return;
             VS.speaking = false;
             setTimeout(() => { if (!VS.speaking) setExpr('neutral', 1); }, 1800);
