@@ -311,7 +311,7 @@ export function mountRadarMap(root, opts = {}) {
         .filter(s => (s.x != null && s.y != null) || s.pos);   // a sensor placed on the drawing shows even without readable m1/m2
       S.forEach(s => { if (s.pos) { s.x = s.pos.x; s.y = s.pos.y; } });   // hold-to-move override (as built) wins over the plan
       assignAll();
-      OWNER = owner; TASKREC = task; loadUndo();
+      OWNER = owner; TASKREC = task; loadUndo(); planPick = startPick(task);
       // older jobs (Old Navy) measured each sensor off a building grid line ("J - 47' 8\"") - without the grid's own
       // positions the dots are offsets, not a true floor layout; say so instead of pretending (L 2026-10-05)
       // ...unless the sensors have been placed on the drawing (pos on most of them) - then the layout is real
@@ -569,15 +569,31 @@ export function mountRadarMap(root, opts = {}) {
       if (layout === "floor" && TABLES && TABLES.hubs) for (const xy of Object.values(TABLES.hubs)) { const [x, y] = rotXY(xy[0], xy[1]); add(x, y); }
       return E;
     }
+    // PRIMARY PLAN (L 2026-12-07, ABC 7451): the card's tasks/<id>/primaryPlan (a devicePlans key) is THE map - listed first with a
+    // star and opened first. The phone remembers the last map per JOB, together with the primary it saw; when the card's primary
+    // changes, the remembered pick is dropped so the new primary opens. planLock = true: devices can only be placed/moved on the
+    // primary plan (stops a session or a stray tap moving pins back to an old sheet).
+    const primKey = () => (TASKREC && TASKREC.primaryPlan && DPLANS && DPLANS[TASKREC.primaryPlan]) ? "d:" + TASKREC.primaryPlan : "";
+    function startPick(task) {
+      const prim = task && task.primaryPlan && task.devicePlans && task.devicePlans[task.primaryPlan] ? "d:" + task.primaryPlan : "";
+      let rec = null; try { rec = JSON.parse(localStorage.getItem("rm-plan-pick:" + TASK) || "null"); } catch (_) {}
+      if (rec && rec.pick && (rec.primary || "") === prim) return rec.pick;
+      return prim || planPick;
+    }
     function usePlan(key) {
       const e = PLANS.find(p => p.key === key) || PLANS[0], g = loadGen; if (!e) return;
-      planPick = e.key; try { localStorage.setItem("rm-plan-pick", planPick); } catch (_) {}
+      planPick = e.key; try { localStorage.setItem("rm-plan-pick", planPick); localStorage.setItem("rm-plan-pick:" + TASK, JSON.stringify({ pick: planPick, primary: primKey() })); } catch (_) {}
       $("planpick").innerHTML = PLANS.map(q => `<option value="${esc(q.key)}"${q.key === e.key ? " selected" : ""}>${esc(q.label)}</option>`).join(""); $("planpick").hidden = PLANS.length < 2;
       const show = im => { if (g !== loadGen || planPick !== e.key) return; PLAN = e.meta; planImg = im; planDark = null; planFast = null; $("plan").hidden = false; planLabel();
         const hadB = !!B; buildDev(); renderDevBar(); renderStats(); if (!hadB || e.dev) fit(false); else draw(); if (selDev) { const d = DEV.find(x => x.listId === selDev.listId && x.rowId === selDev.rowId); if (d) showDev(d); } };
       if (e.im) return show(e.im);
       (e.src ? Promise.resolve(e.src) : loadExtraPlanImg(e.owner, TASK, e.key, e.meta)).then(src => { if (!src) return;
-        const im = new Image(); if (e.dev) im.crossOrigin = "anonymous"; im.onload = () => { e.im = im; show(im); }; im.src = src; }).catch(() => {});
+        const load = (u, cb) => { const im = new Image(); if (e.dev) im.crossOrigin = "anonymous"; im.onload = () => cb(im); im.src = u; };
+        // FAST PREVIEW (L 2026-12-07 "issue loading", 2914x4200 PNG on weak cell signal): a small JPEG shows first, the full sheet swaps in
+        if (e.preview && !e.im) load(e.preview, pim => { if (!e.im) show(pim); });
+        load(src, im => { e.im = im;
+          if (e.preview && planPick === e.key && PLAN === e.meta && planImg) { planImg = im; planDark = null; planFast = null; draw(); }
+          else show(im); }); }).catch(() => {});
     }
     // ---------- DEVICES on the map ----------
     const SV = () => !(layout === "floor" && PLAN && PLAN.synthetic);   // sensors' feet mean nothing on an unscaled device sheet
@@ -611,10 +627,12 @@ export function mountRadarMap(root, opts = {}) {
       if (!$("dd").hidden && $("dd").dataset.view === "list") renderDrawer();
     }
     function devPlanEntries(owner) {
-      return Object.entries(DPLANS).filter(([, v]) => v && v.url).sort((a, b) => (a[1].addedAt || 0) - (b[1].addedAt || 0)).map(([k, v]) => {
+      const P0 = TASKREC && TASKREC.primaryPlan;
+      return Object.entries(DPLANS).filter(([, v]) => v && v.url).sort((a, b) => ((b[0] === P0) - (a[0] === P0)) || ((a[1].addedAt || 0) - (b[1].addedAt || 0))).map(([k, v]) => {
         const w = Number(v.w) || 3000, h = Number(v.h) || 2000, c = v.cal && v.cal.k ? v.cal : null;
         const meta = c ? { w, h, k: c.k, x0: c.x0, y0: c.y0 } : { w, h, k: w / 200, x0: 0, y0: 200 * h / w, synthetic: true };
-        return { key: "d:" + k, dev: k, label: v.name || k, meta: { ...meta, label: v.name || k, color: !!v.color }, src: v.url, owner }; });   // color: true = paper look (never inverted; blue stays blue)
+        const lbl = (k === P0 ? "\u2605 " : "") + (v.name || k);
+        return { key: "d:" + k, dev: k, label: lbl, meta: { ...meta, label: lbl, color: !!v.color }, src: v.url, preview: v.preview && v.preview.url || "", owner }; });   // color: true = paper look (never inverted; blue stays blue)
     }
     function drawDevices(dpr, r) {
       const h = r * 1.05;
@@ -750,6 +768,8 @@ export function mountRadarMap(root, opts = {}) {
     function startPlace(listId, rowId) {
       if (layout !== "floor") { alert("Switch to the Floor view to place devices."); return; }
       if (!PLANS.length && !B) { alert("Add a map first (+ Map)."); return; }
+      if (TASKREC && TASKREC.planLock && primKey() && planPick !== primKey()) {
+        alert("This job's devices are locked to its primary plan (\u2605 " + ((DPLANS[TASKREC.primaryPlan] || {}).name || TASKREC.primaryPlan) + "). Switch to it in the map list to place or move a device."); return; }
       placing = { listId, rowId }; scaling = null; $("dd").hidden = true;
       const r = (LISTS[listId] || {})[rowId] || {}; devHint(`Tap the map where ${LISTS[listId]?._name || listId} ${devId(r)} goes \u00b7 Esc cancels`);
     }
