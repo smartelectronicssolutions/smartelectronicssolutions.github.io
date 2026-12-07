@@ -715,12 +715,29 @@ export function mountRadarMap(root, opts = {}) {
         await set(ref(database, devPath(d.listId, d.rowId) + "/images"), [...(r.images || []), { url, path: it.fullPath, note: "" }]);
       } catch (e) { if (st) st.textContent = ""; alert("Upload failed: " + (e.code || e.message || e)); }
     }
+    // SAFE DELETE (L 2026-12-07, ABC 7451 lost SS-01 / DC-04_1 / DC-05 photos): one Storage file can be attached to several devices
+    // (and to the job card). Deleting a photo from ONE device used to delete the FILE, so every other device showing it went broken.
+    // Now: the file is deleted only when no other device row in this job still points at it; otherwise the photo is just unlinked
+    // from this device. Every delete/unlink is logged under tasks/<id>/photoLog (who, when, which device, what happened).
+    // (The bucket's 7-day soft delete is the safety net behind this: a deleted file can still be restored by Droplet for 7 days.)
+    function photoPathInUse(path, except) {
+      for (const [lid, rows] of Object.entries(LISTS || {})) for (const [rid, row] of Object.entries(rows || {})) {
+        if (except && lid === except.listId && rid === except.rowId) continue;
+        const ims = Array.isArray(row?.images) ? row.images : Object.values(row?.images || {});
+        if (ims.some(im => im && im.path === path)) return `${lid}/${rid}`;
+      }
+      return "";
+    }
+    async function logPhoto(entry) {
+      try { await set(ref(database, `${OWNER}/tasks/${TASK}/photoLog/${Date.now()}`), Object.assign({ at: new Date().toISOString(), by: auth.currentUser?.email || auth.currentUser?.uid || "", app: "floorplan" }, entry)); } catch (_) {}
+    }
     async function delDevPhoto(d, v) {
       if (!OWNER || RO()) throw new Error("Shared copy - read-only.");
-      if (v.path) {
-        try { await deletePhoto(storageRef(storage, v.path)); }
+      const dev = devId(d.r), shared = v.path ? photoPathInUse(v.path, { listId: d.listId, rowId: d.rowId }) : "";
+      if (v.path && !shared) {
+        try { await deletePhoto(storageRef(storage, v.path)); await logPhoto({ action: "deleted file", path: v.path, device: dev }); }
         catch (e) { if (e?.code !== "storage/object-not-found") throw e; }
-      }
+      } else { await logPhoto({ action: shared ? "unlinked (file still used by " + shared + ")" : "unlinked (no path)", path: v.path || v.url || "", device: dev }); }
       const cur = (LISTS[d.listId] && LISTS[d.listId][d.rowId]) || d.r || {};
       const list = (Array.isArray(cur.images) ? cur.images : Object.values(cur.images || {})).filter(im => im && im.url);
       const idx = list.findIndex(im => (v.path && im.path === v.path) || im.url === v.url);
