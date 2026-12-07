@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.465"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.466"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -5240,9 +5240,15 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     show('wait', '⏳ sent' + (text ? ': "' + text.slice(0, 60) + '"' : ' (voice note)') + ' - waiting for the reply…');
                     try { Promise.resolve(sendChat()).finally(() => { DC.hfSendOnce = false; }); } catch (e) { DC.hfSendOnce = false; status('🎧 send failed: ' + (e.message || e)); listen(); }
                 }
+                // MIC MUTED WHILE IT READS (L 2026-12-07 "it sounds like it's ducking the volume at different points", option A): the
+                // stream stays open (no new "Allow microphone?"), but its tracks are switched off while a reply plays, so the phone's
+                // voice processing has nothing to react to and should stop turning the speaker down. listen() switches them back on.
+                const micMute = off => { try { HF.stream && HF.stream.getAudioTracks().forEach(t => { t.enabled = !off; }); } catch (_) {} };
+                HF.micMute = micMute;
                 function listen() {
                     if (HF.tab === null || DC.topic !== HF.tab || document.hidden) return;
                     if (HF.muteUntil && Date.now() < HF.muteUntil) return;      // 1.0.432: muted on request
+                    micMute(false);
                     closeMic(); const g = HF.gen;
                     if (HF.mode === 'speech' && SR) return listenSpeech(g);
                     if (canRec) return listenRecord(g);
@@ -5399,7 +5405,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     if (HF.tab === null || DC.remote) return items;
                     const mine = items.filter(it => (it.topic || '') === HF.tab), rest = items.filter(it => (it.topic || '') !== HF.tab);
                     if (!mine.length) return rest;
-                    closeMic();
+                    closeMic(); micMute(true);
                     const queue = mine.filter(it => it.text); const g = HF.gen;
                     // 1.0.422 (L: "the voice is wrong on Yuki"): read with the REAL turn key - speakText picks Yuki's voice (af_heart) vs
                     // Droplet's (am_michael) from the turn it finds under that key; the old 'hf-<time>' key found nothing = always male.
