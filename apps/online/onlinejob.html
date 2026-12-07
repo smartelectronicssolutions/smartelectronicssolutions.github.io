@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="version" content="1.0.23">
+  <meta name="version" content="1.0.24">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
   <title>Jobs</title>
   <link rel="stylesheet" href="../assets/css/online.css" />
@@ -1107,6 +1107,10 @@
         const loadBtn = document.createElement("button"); loadBtn.innerText = "Load";
         loadBtn.onclick = () => { loadTaskForEditing(key); window.scrollTo({ top: 0, behavior: "smooth" }); };
         actC.appendChild(loadBtn);
+        const lnkBtn = document.createElement("button"); lnkBtn.innerText = "\u{1F517} Links"; lnkBtn.title = "Copy the whole link set for this job";
+        lnkBtn.onclick = () => { const txt = jobLinkSet(allTasks.find(x => x.id === key) || task, key);
+          (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(() => alert("Copied:\n\n" + txt), () => alert(txt)); };
+        actC.appendChild(lnkBtn);
         const delBtn = document.createElement("button"); delBtn.classList.add("clear-button"); delBtn.innerText = "Delete";
         delBtn.onclick = () => {
           if (!confirm("Delete this task?")) return;
@@ -1722,6 +1726,29 @@
     const sanitize = s => (s || "").trim().replace(/\s+/g, "_");
     const normKey = s => (s || "").trim().toLowerCase();
     const toImgArray = (val) => Array.isArray(val) ? val : (val && typeof val === 'object' ? Object.values(val) : []);
+    // JOB LINK SET (L 2026-12-07 "when you send one link send many"): the same set ops/joblinks/joblinks.py builds - job card and
+    // Floorplan WITH &base=, the plan images (primary first), directions, phone, WO/PRJ/PRJTASK, and other cards for the same
+    // site / work order (so an older visit like ABC's Aug 24 card is never missed).
+    function jobLinkSet(t, id) {
+      const base = encodeURIComponent(DB), site = location.origin, L = [];
+      const nm = t.customerName || id, keys = x => { const k = new Set(), n = String(x.customerName || "").match(/\b\d{3,5}\b/g) || [];
+        n.forEach(v => k.add(v)); const wo = String(x.workOrder || "").match(/^\s*(\d{5,7})/); if (wo) k.add("wo:" + wo[1]);
+        [x.project, x.projectTask].forEach(v => { v = String(v || "").toUpperCase().replace(/\s/g, ""); if (/^PRJ(TASK)?\d+/.test(v)) k.add(v); });
+        const a = String(x.customerAddress || "").toLowerCase().match(/^(\d+)\s+([a-z]+)/); if (a) k.add("addr:" + a[1] + " " + a[2]); return k; };
+      L.push(`${nm} job card: ${site}/apps/online/onlinejob.html?base=${base}&task=${id}`);
+      L.push(`${nm} Floorplan: ${site}/apps/telaid/floorplan.html?base=${base}&task=${id}`);
+      const dp = t.devicePlans || {}, P0 = t.primaryPlan;
+      Object.entries(dp).filter(([, v]) => v && v.url).sort((a, b) => ((a[0] !== P0) - (b[0] !== P0)) || ((a[1].addedAt || 0) - (b[1].addedAt || 0)))
+        .forEach(([k, v]) => L.push(`${k === P0 ? "\u2605 " : ""}${v.name || k} (plan image): ${v.url}`));
+      if (t.customerAddress) L.push(`Directions: https://maps.apple.com/?daddr=${encodeURIComponent(t.customerAddress)}&dirflg=d`);
+      if (t.customerPhone) L.push(`Site phone: ${t.customerPhone}`);
+      const ids = [t.workOrder, t.project, t.projectTask].filter(Boolean).join(" \u00b7 "); if (ids) L.push(ids);
+      const mine = keys(t), rel = (allTasks || []).filter(x => x && x.id !== id).map(x => [x, [...keys(x)].filter(k => mine.has(k))])
+        .filter(([, sh]) => sh.length >= 2 || sh.some(k => k.startsWith("wo:") || k.startsWith("PRJ")));
+      if (rel.length) { L.push("", "Other cards for this site / work order:");
+        rel.forEach(([x, sh]) => L.push(`${x.customerName || x.id} (${String(x.startTime || "").slice(0, 10)}): ${site}/apps/online/onlinejob.html?base=${base}&task=${x.id} \u00b7 shares ${sh.join(", ")}`)); }
+      return L.join("\n");
+    }
     // SAFE DELETE (L 2026-12-07, ABC 7451 lost photos): one Storage file can be attached to several devices, a daily task and the
     // job folder at once. A delete here now removes the FILE only when nothing else in the job still points at it; otherwise the
     // file is kept (only the record that was deleted loses it). Every delete is logged under tasks/<id>/photoLog. `skip(where)` drops
