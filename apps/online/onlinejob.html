@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="version" content="1.0.22">
+  <meta name="version" content="1.0.23">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
   <title>Jobs</title>
   <link rel="stylesheet" href="../assets/css/online.css" />
@@ -1546,7 +1546,7 @@
           del.onclick = async () => {
             if (!confirm(`Delete "${name}"?`)) return;
             try {
-              await deleteObject(storageRef(storage, fullPath));
+              await safeDeleteFiles([fullPath], { why: "delete file (image folder)" });
               modalItems = modalItems.filter(i => i.url !== url);
               card.remove();
               document.getElementById("modal").style.display = "none";
@@ -1722,6 +1722,34 @@
     const sanitize = s => (s || "").trim().replace(/\s+/g, "_");
     const normKey = s => (s || "").trim().toLowerCase();
     const toImgArray = (val) => Array.isArray(val) ? val : (val && typeof val === 'object' ? Object.values(val) : []);
+    // SAFE DELETE (L 2026-12-07, ABC 7451 lost photos): one Storage file can be attached to several devices, a daily task and the
+    // job folder at once. A delete here now removes the FILE only when nothing else in the job still points at it; otherwise the
+    // file is kept (only the record that was deleted loses it). Every delete is logged under tasks/<id>/photoLog. `skip(where)` drops
+    // the refs held by the record being deleted ("lists/<list>/<dev>", "tasks/<day>", "images"). The bucket's 7-day soft delete is
+    // the net behind this. Deleting a WHOLE job still deletes all its files (the job itself is gone).
+    async function photoRefsInTask(taskId, skip) {
+      const t = (await get(dbRef(database, `${DB}/tasks/${taskId}`))).val() || {}, found = new Set();
+      const add = (imgs, where) => { if (skip && skip(where)) return; toImgArray(imgs).forEach(i => { if (i?.path) found.add(i.path); }); };
+      Object.entries(t.lists || {}).forEach(([lid, list]) => { if (list && typeof list === "object") Object.entries(list).forEach(([k, dev]) => { if (!DEVICE_RESERVED.has(k) && dev && typeof dev === "object") add(dev.images, `lists/${lid}/${k}`); }); });
+      Object.entries(t.tasks || {}).forEach(([k, dt]) => add(dt && dt.images, `tasks/${k}`));
+      add(t.images, "images");
+      return found;
+    }
+    async function safeDeleteFiles(paths, { taskId = metaOwnerTaskId || currentTaskId, skip = null, why = "" } = {}) {
+      const out = { deleted: [], kept: [] }; let inUse = null;
+      try { if (taskId) inUse = await photoRefsInTask(taskId, skip); } catch (_) { inUse = null; }
+      for (const pth of paths) {
+        if (!pth) continue;
+        if (inUse === null && taskId) { out.kept.push(pth); continue; }      // could not check -> keep (safe side)
+        if (inUse && inUse.has(pth)) { out.kept.push(pth); continue; }
+        try { await deleteObject(storageRef(storage, pth)); out.deleted.push(pth); } catch (e) { if (e?.code === "storage/object-not-found") out.deleted.push(pth); }
+      }
+      if (taskId && (out.deleted.length || out.kept.length)) {
+        try { await set(dbRef(database, `${DB}/tasks/${taskId}/photoLog/${Date.now()}`), { at: new Date().toISOString(), by: auth.currentUser?.email || auth.currentUser?.uid || "", app: "onlinejob", action: why, deleted: out.deleted, kept: out.kept }); } catch (_) {}
+      }
+      if (out.kept.length) alert(`${out.kept.length} photo file(s) kept, because another device or day on this job still uses them.`);
+      return out;
+    }
     let currentDeviceLists = {}, activeDeviceListId = "";
     const DEVICE_RESERVED = new Set(["_name", "createdAt", "meta", "items"]);
     function getDeviceListItems(listObj) { if (!listObj || typeof listObj !== "object") return {}; const out = {}; for (const [k, v] of Object.entries(listObj)) { if (DEVICE_RESERVED.has(k)) continue; out[k] = v; } return out; }
@@ -1765,7 +1793,7 @@
       if (!confirm(`Delete folder "${val}" and all its files?`)) return;
       try {
         const snap = await listAll(storageRef(storage, `${DB}/tasks/images/${safeProj}/${val}`));
-        await Promise.all(snap.items.map(item => deleteObject(item)));
+        await safeDeleteFiles(snap.items.map(item => item.fullPath), { why: `delete folder ${val}` });
       } catch { }
       await loadImageFolders();
     }
@@ -1832,7 +1860,7 @@
           if (!confirm(`Delete "${d.id || d.label || itemId}"?`)) return;
           const dImgs = toImgArray(d.images);
           if (dImgs.length) {
-            await Promise.all(dImgs.filter(i => i?.path).map(i => deleteObject(storageRef(storage, i.path)).catch(() => { })));
+            await safeDeleteFiles(dImgs.filter(i => i?.path).map(i => i.path), { taskId: metaOwnerTaskId, skip: w => w === `lists/${activeDeviceListId}/${itemId}`, why: `delete device ${d.id || d.label || itemId}` });
           }
           await remove(dbRef(database, `${DB}/tasks/${metaOwnerTaskId}/lists/${activeDeviceListId}/${itemId}`));
           delete currentDeviceLists[activeDeviceListId][itemId];
@@ -1871,7 +1899,7 @@
           if (!confirm("Delete image?")) return;
           const imgs = [...images]; const [removed] = imgs.splice(idx, 1); d.images = imgs;
           await set(dbRef(database, `${basePath}/images`), imgs);
-          if (removed?.path) { try { await deleteObject(storageRef(storage, removed.path)); } catch { } }
+          if (removed?.path) await safeDeleteFiles([removed.path], { taskId: metaOwnerTaskId, why: `delete photo from device ${d.id || d.label || ''}` });
           renderDeviceTable();
         };
         const markupInp = document.createElement("input"); markupInp.type = "text"; markupInp.className = "thumb-markup"; markupInp.placeholder = "Label"; markupInp.value = img.markup || "";
@@ -1972,7 +2000,7 @@
       Object.entries(currentDeviceLists[id]).forEach(([k, dev]) => {
         if (!DEVICE_RESERVED.has(k) && dev && typeof dev === "object") toImgArray(dev.images).forEach(i => { if (i?.path) paths.push(i.path); });
       });
-      await Promise.all(paths.map(p => deleteObject(storageRef(storage, p)).catch(() => { })));
+      await safeDeleteFiles(paths, { taskId: metaOwnerTaskId, skip: w => w.startsWith(`lists/${id}/`), why: `delete device list ${id}` });
       await remove(dbRef(database, `${DB}/tasks/${metaOwnerTaskId}/lists/${id}`));
       delete currentDeviceLists[id]; activeDeviceListId = "";
       renderDeviceListDropdown(); renderDeviceTable();
@@ -2035,7 +2063,8 @@
           if (!confirm("Delete this daily task?")) return;
           const tImgs = toImgArray(t.images);
           if (tImgs.length) {
-            await Promise.all(tImgs.filter(i => i?.path).map(i => deleteObject(storageRef(storage, i.path)).catch(() => { })));
+            const dayWhere = String(basePath).split(`/tasks/${metaOwnerTaskId}/`)[1] || "";
+            await safeDeleteFiles(tImgs.filter(i => i?.path).map(i => i.path), { taskId: metaOwnerTaskId, skip: w => !!dayWhere && w === dayWhere, why: "delete daily task" });
           }
           await remove(dbRef(database, basePath));
           delete currentDailyTasks[key]; renderDailyTasks();
@@ -2064,9 +2093,9 @@
         const delBtn = document.createElement("button"); delBtn.textContent = "✕"; delBtn.className = "thumb-delete";
         delBtn.onclick = async () => {
           if (!confirm("Delete image?")) return;
-          try { await deleteObject(storageRef(storage, img.path)); } catch { }
           t.images.splice(idx, 1);
           await set(dbRef(database, `${basePath}/images`), t.images);
+          if (img.path) await safeDeleteFiles([img.path], { taskId: metaOwnerTaskId, why: "delete photo from daily task" });
           wrap.remove();
         };
         const noteEl = document.createElement("textarea"); noteEl.className = "thumb-note"; noteEl.rows = 2; noteEl.placeholder = "Note..."; noteEl.value = img.note || "";
@@ -2226,7 +2255,7 @@
     document.getElementById("deleteButton").onclick = async () => {
       const item = modalItems[modalIndex];
       if (!confirm("Delete this image?")) return;
-      try { await deleteObject(storageRef(storage, item.fullPath)); document.getElementById("modal").style.display = "none"; loadTimerImages(currentProjectName || currentProject); }
+      try { await safeDeleteFiles([item.fullPath], { why: "delete file (viewer)" }); document.getElementById("modal").style.display = "none"; loadTimerImages(currentProjectName || currentProject); }
       catch (e) { console.error(e); alert("Failed to delete."); }
     };
 
