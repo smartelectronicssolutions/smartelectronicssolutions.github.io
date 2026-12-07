@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.463"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.464"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -1852,6 +1852,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         })();
         DC.chatTurns = {};
         // ENHANCE-RENDER: when ✨ enhance is on, show a clean conversational reply (no code fences / inline code).
+        // VOICE SIGNATURE (L 2026-12-06: "strip the trailing model signature before both hands-free and Play read-aloud, keep it visible on screen"):
+        // the daemon ends every reply with its own line  *<model> · N min*  . It stays in the bubble; speech drops it. Only an italic LAST line that has
+        // ' · ' and ends in a time unit is removed, so a normal italic closing sentence is still read.
+        function stripVoiceSig(s) { return String(s || '').replace(/(?:\n[ \t]*)+\*[^*\n]{1,90}[ \t]\u00b7[ \t][^*\n]{0,24}(?:min|sec|ms|s)\*\s*$/, '').trim(); }
         function cleanReply(s) {
             s = String(s || '');
             // keep the command INSIDE a code block, drop only the fences (2026-10-17 L: "he isn't putting any command lines in" -
@@ -3113,7 +3117,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         function speakText(text, key, onDone, voiceOverride) {
             if (!('speechSynthesis' in window)) { $('#dc-chat-status').textContent = 'this browser has no speech engine'; return false; }
             stopSpeak();
-            let t = cleanReply(String(text || ''))
+            let t = cleanReply(stripVoiceSig(text))
                 .replace(/^[ \t]*\|?(?:[ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*:?-{3,}:?[ \t]*\|?[ \t]*$/gm, '')
                 .replace(/^#+[ \t]*/gm, '')
                 .replace(/^[ \t]*\|(.+?)\|[ \t]*$/gm, (_, row) => row.split('|').map(c => c.trim()).filter(Boolean).join(', ') + '.')
@@ -3337,11 +3341,14 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (!ext) { if (DC.editKey) { const ta0 = $('#dc-chat-in'); if (ta0) ta0.value = ''; } setEditMode(''); }   // a triple-tap on the newest message had started an edit: drop it
             const box = document.createElement('div'); box.className = 'dc-del';
             const playing = DC.speakingKey === k;
+            // HANDS-FREE button (L 2026-12-06 "a hands-free button in the triple-click menu"): same switch as the tab chip's 🎧, for the OPEN tab
+            // (hands-free follows the open tab, and needs a real tab - not All / Favorites). Not offered in the people pane (ext) or when remote.
+            const HFm = window.__dcHF, hfTab = (!ext && !DC.remote && DC.topic && DC.topic !== FAV_TAB) ? DC.topic : '', hfShow = !!(HFm && !ext && !DC.remote), hfOn = !!(hfShow && hfTab && HFm.isOn(hfTab));
             // GRID (2026-11-10, L: "more organized ... I don't like a lot of text, emoji is fine if it's obvious"): tab chip + ✕, one-line preview,
             // an even grid of icon-over-one-word buttons (↩ Reply is slotted in first by the kit), Delete apart in red under a rule.
             const B = (cls, ic, lb, tip) => `<button type="button" class="${cls}" title="${tip}"><b>${ic}</b><i>${lb}</i></button>`;
             box.innerHTML = `<div class="t">${t.topic ? '<span class="tg"># ' + esc(t.topic) + '</span>' : '<span class="tg">Message</span>'}<button type="button" class="x" title="Close">✕</button></div><div class="q">${esc(String(t.text || '').slice(0, 140))}</div>`
-                + `<div class="r grid">${B('cpy', '📋', 'Copy', 'Copy the whole message')}${(ext ? ext.onUnread : (t.s === 'D' && !t.pending && t.ts && DC.topic !== FAV_TAB && !DC.remote)) ? B('unr', '●', 'Unread', 'Mark this and everything after it unread') : ''}${ext ? '' : B('tag', '🏷', 'Tab', 'Move this message (and its reply) to another tab')}${B('play', playing ? '■' : '▶', 'Play', 'Read it aloud on this device')}${B('pse', (playing && DC.paused) ? '▶' : '⏸', (playing && DC.paused) ? 'Resume' : 'Pause', 'Pause or resume the reading')}${B('rsvp', '⚡', 'Speed', 'Speed read, a few words at a time')}</div>`
+                + `<div class="r grid">${B('cpy', '📋', 'Copy', 'Copy the whole message')}${(ext ? ext.onUnread : (t.s === 'D' && !t.pending && t.ts && DC.topic !== FAV_TAB && !DC.remote)) ? B('unr', '●', 'Unread', 'Mark this and everything after it unread') : ''}${ext ? '' : B('tag', '🏷', 'Tab', 'Move this message (and its reply) to another tab')}${B('play', playing ? '■' : '▶', 'Play', 'Read it aloud on this device')}${B('pse', (playing && DC.paused) ? '▶' : '⏸', (playing && DC.paused) ? 'Resume' : 'Pause', 'Pause or resume the reading')}${B('rsvp', '⚡', 'Speed', 'Speed read, a few words at a time')}${hfShow ? B('hfm', '🎧', hfOn ? 'Hands-free off' : 'Hands-free', hfOn ? 'Turn hands-free off for this tab' : 'Hands-free: talk, pause to send, replies read aloud (this tab, this device)') : ''}</div>`
                 + `${!ext || ext.onDelete ? '<div class="d"><button type="button" class="go" title="Delete this message">🗑 Delete</button></div>' : ''}`;
             host.appendChild(box);
             // ARMING (2026-09-19, second pass): the box opens right under a finger that is often still tapping. The first fix only
@@ -3396,6 +3403,11 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 toggleSpeakPause(); if (pl) pl.textContent = DC.paused ? '▶' : '⏸'; if (pt) pt.textContent = DC.paused ? 'Resume' : 'Pause';
                 if (st) st.textContent = DC.paused ? '⏸ paused - Resume carries on' : '▶ reading'; }; }
             box.querySelector('.rsvp').onclick = () => { if (quiet()) return; close(); stopSpeak(); openSpeedRead(t.text); };
+            { const hfb = box.querySelector('.hfm'); if (hfb) hfb.onclick = () => {
+                if (quiet()) return;
+                const st = $('#dc-chat-status');
+                if (!hfTab) { if (st) st.textContent = 'open one tab first - hands-free works on a single tab, not All or Favorites'; return; }
+                close(); HFm.toggle(hfTab, !HFm.isOn(hfTab)); }; }
             // COPY (L 2026-11-02 "I can't copy text from my phone"): the whole message, synchronously inside the tap (iOS needs that)
             box.querySelector('.cpy').onclick = e => { if (quiet()) return; const b = e.currentTarget, ok = window.__dcCopyText(String(t.text || ''));
                 ok.then(r => { const lb = b.querySelector('i') || b; lb.textContent = r ? 'Copied' : 'Failed'; setTimeout(close, 700); }); };
@@ -6699,7 +6711,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 .replace(/\s+/g, ' ').trim();
         }
         function cmpSpeakable(t) {   // stage directions / links / markdown / emoji cleaned for speech; **bold** is unwrapped and spoken
-            let s = cleanReply(String(t || ''))
+            let s = cleanReply(stripVoiceSig(t))
                 .replace(/```[\s\S]*?```/g, ' ')
                 .replace(/^[ \t]*\|?(?:[ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*:?-{3,}:?[ \t]*\|?[ \t]*$/gm, '')
                 .replace(/^#+[ \t]*/gm, '')
