@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="version" content="1.0.2">
+  <meta name="version" content="1.0.3">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
   <title>Saved Links</title>
   <link rel="stylesheet" href="../assets/css/online.css" />
@@ -25,10 +25,18 @@
 
     #linksList li {
       display: flex;
-      align-items: center;
-      gap: 6px;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 4px;
       padding: 6px 4px;
       border-bottom: 1px solid var(--border);
+    }
+
+    .link-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
     }
 
     #linksList li:last-child {
@@ -37,13 +45,15 @@
 
     #linksList a {
       flex: 1;
+      min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
       font-size: 13px;
     }
 
-    .edit-btn {
+    .edit-btn,
+    .digest-btn {
       background: transparent;
       border: 1px solid var(--border);
       color: var(--muted);
@@ -54,10 +64,57 @@
       flex-shrink: 0;
     }
 
-    .edit-btn:hover {
+    .edit-btn:hover,
+    .digest-btn:hover {
       border-color: var(--primary);
       color: var(--primary);
       opacity: 1;
+    }
+
+    .digest-btn.has-digest {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .digest-btn.open {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--on-primary);
+    }
+
+    .digest-err {
+      font-size: 11px;
+      color: var(--warn);
+      flex-shrink: 0;
+    }
+
+    .digest-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 8px 10px;
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: var(--text);
+    }
+
+    .digest-meta {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 6px;
+      padding-bottom: 4px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .digest-body {
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .links-meta {
+      font-size: 12px;
+      color: var(--muted);
+      margin: -4px 0 8px;
     }
 
     .form-row {
@@ -142,11 +199,17 @@
         <button id="cancelEditBtn" class="btn-outline" style="display:none">Cancel</button>
       </div>
       <div class="filter-row">
-        <input id="searchInput" type="text" placeholder="Search…" />
+        <input id="searchInput" type="text" placeholder="Search titles, URLs, digests…" />
         <select id="categoryFilter">
           <option value="">All Categories</option>
         </select>
+        <select id="digestFilter">
+          <option value="">All Links</option>
+          <option value="has">Has Digest</option>
+          <option value="missing">Needs Digest</option>
+        </select>
       </div>
+      <div id="linksCount" class="links-meta"></div>
       <ul id="linksList"></ul>
 
     </div>
@@ -164,6 +227,7 @@
     let editingKey = null;
     let cachedLinks = [];
     let unsubLinks = null;
+    const openDigests = new Set();
 
     /* ── auth UI ── */
     const authLabel = document.getElementById("auth-label");
@@ -193,11 +257,13 @@
     const cancelBtn = document.getElementById("cancelEditBtn");
     const linksList = document.getElementById("linksList");
     const catFilter = document.getElementById("categoryFilter");
+    const digestFilter = document.getElementById("digestFilter");
     const searchInput = document.getElementById("searchInput");
+    const linksCount = document.getElementById("linksCount");
 
     const searchHelper = window.SearchEngine?.attachAuto
       ? window.SearchEngine.attachAuto(searchInput, {
-        defaultFields: ["title", "url", "categories"],
+        defaultFields: ["title", "url", "categories", "digest"],
         placeholderAdvanced: 'Search (e.g. title:"github")'
       })
       : null;
@@ -240,6 +306,7 @@
 
     /* ── filters ── */
     catFilter.addEventListener("change", renderList);
+    digestFilter.addEventListener("change", renderList);
     searchInput.addEventListener("input", renderList);
 
     /* ── data ── */
@@ -255,24 +322,38 @@
               key,
               url: v.url.trim(),
               title: v?.title || "",
-              categories: Array.isArray(v?.categories) ? v.categories : v?.categories ? [v.categories] : []
+              categories: Array.isArray(v?.categories) ? v.categories : v?.categories ? [v.categories] : [],
+              digest: typeof v?.digest === "string" ? v.digest.trim() : "",
+              digestedAt: v?.digestedAt || 0,
+              digestMeta: v?.digestMeta || null,
+              digestError: v?.digestError || ""
             }));
           buildCatFilter();
           renderList();
         } else {
           cachedLinks = [];
+          linksCount.textContent = "";
           linksList.innerHTML = "<li class='links-empty'>No saved links</li>";
           catFilter.innerHTML = '<option value="">All Categories</option>';
         }
       });
     }
 
+    function fmtDuration(sec) {
+      if (!sec || sec < 1) return "";
+      const m = Math.round(sec / 60);
+      return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+    }
+
     function renderList() {
       linksList.innerHTML = "";
       const cat = catFilter.value;
+      const dMode = digestFilter.value;
       const q = (searchInput.value || "").trim();
       let rows = [...cachedLinks];
       if (cat) rows = rows.filter(r => r.categories.includes(cat));
+      if (dMode === "has") rows = rows.filter(r => !!r.digest);
+      else if (dMode === "missing") rows = rows.filter(r => !r.digest);
       if (q) {
         rows = queryEngine
           ? queryEngine.filter(rows, q)
@@ -280,10 +361,17 @@
             const n = q.toLowerCase();
             return r.title.toLowerCase().includes(n) ||
               r.url.toLowerCase().includes(n) ||
+              r.digest.toLowerCase().includes(n) ||
               r.categories.some(c => c.toLowerCase().includes(n));
           });
       }
       rows.sort((a, b) => (a.title || a.url).toLowerCase().localeCompare((b.title || b.url).toLowerCase()));
+
+      const totalDigested = cachedLinks.filter(r => !!r.digest).length;
+      const shownDigested = rows.filter(r => !!r.digest).length;
+      linksCount.textContent = cachedLinks.length
+        ? `${rows.length} shown (${shownDigested} digested) · ${totalDigested}/${cachedLinks.length} total digested`
+        : "";
 
       if (!rows.length) {
         linksList.innerHTML = "<li class='links-empty'>No matching links</li>";
@@ -292,16 +380,59 @@
 
       rows.forEach(rec => {
         const li = document.createElement("li");
+        const row = document.createElement("div");
+        row.className = "link-row";
         const a = document.createElement("a");
         a.href = /^https?:\/\//i.test(rec.url) ? rec.url : '#';
         a.textContent = rec.title || rec.url;
         a.target = "_blank";
         a.rel = "noopener noreferrer";
+        row.appendChild(a);
+
+        if (rec.digest) {
+          const dBtn = document.createElement("button");
+          const isOpen = openDigests.has(rec.key);
+          dBtn.className = "digest-btn has-digest" + (isOpen ? " open" : "");
+          dBtn.textContent = isOpen ? "Hide" : "Digest";
+          dBtn.onclick = () => {
+            if (openDigests.has(rec.key)) openDigests.delete(rec.key);
+            else openDigests.add(rec.key);
+            renderList();
+          };
+          row.appendChild(dBtn);
+        } else if (rec.digestError) {
+          const errTag = document.createElement("span");
+          errTag.className = "digest-err";
+          errTag.textContent = "⚠";
+          errTag.title = rec.digestError;
+          row.appendChild(errTag);
+        }
+
         const btn = document.createElement("button");
         btn.className = "edit-btn";
         btn.textContent = "✏";
         btn.onclick = () => editLink(rec.key, rec);
-        li.append(a, btn);
+        row.appendChild(btn);
+        li.appendChild(row);
+
+        if (rec.digest && openDigests.has(rec.key)) {
+          const panel = document.createElement("div");
+          panel.className = "digest-panel";
+          const m = rec.digestMeta || {};
+          const bits = [m.channel, fmtDuration(m.duration), m.words ? `${m.words}w` : "", m.source].filter(Boolean);
+          if (bits.length) {
+            const metaDiv = document.createElement("div");
+            metaDiv.className = "digest-meta";
+            metaDiv.textContent = bits.join(" · ");
+            panel.appendChild(metaDiv);
+          }
+          const bodyDiv = document.createElement("div");
+          bodyDiv.className = "digest-body";
+          bodyDiv.textContent = rec.digest;
+          panel.appendChild(bodyDiv);
+          li.appendChild(panel);
+        }
+
         linksList.appendChild(li);
       });
     }
