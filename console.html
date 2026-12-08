@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.468"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.469"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -1240,6 +1240,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 <label class="dc-chk" style="margin-top:10px;display:block" title="the daemon prunes member-chat messages older than this every night (0 = keep forever)">👥 Member chat keeps <input type="number" id="dc-chat-keep" min="0" max="3650" step="1" style="width:5.5em;font:inherit;font-size:16px;margin:0 4px"> days <small style="opacity:.6">(0 = forever · default 90)</small></label>
                 <div class="lk-row" title="which voice reads a reply aloud when you tap Play. Auto guesses from the text."><span class="lk-l">Voice language</span><select title="Language for reading replies out loud" id="dc-tts-lang" style="font:inherit"><option value="auto">Auto</option><option value="en">English</option><option value="es">Español</option></select></div>   <!-- moved from the gear (L, 2026-09-27: "language can also go in there") -->
                 <div class="lk-row" title="ticked (default): with hands-free on, a few soft bubbles play while the reply is being worked on, so you know it is thinking without looking. This device only."><label class="dc-chk lk-chip"><input type="checkbox" id="dc-hf-think" checked> Hands-free thinking sound</label></div>   <!-- L 2026-12-04: a checkbox here, not a toggle by the hands-free button ("it's already congested up there") -->
+                <div class="lk-row" title="ticked: hands-free only sends what you say after the word &quot;Droplet&quot; (&quot;Droplet, what is next?&quot;), and ignores everything else it hears - radio, GPS, other people. Stop / pause / mute / cancel still work on their own. Default off. This device only."><label class="dc-chk lk-chip"><input type="checkbox" id="dc-hf-wake"> Hands-free wake word &quot;Droplet&quot;</label></div>   <!-- L 2026-12-08 -->
                 <div class="lk-row" title="ticked: every reply that lands, in any tab, is read aloud right away. If something is already playing it waits its turn. This device only. Unticked (default): replies play only when you tap Play."><label class="dc-chk lk-chip"><input type="checkbox" id="dc-autoplay"> 🔊 Auto-play</label> <button type="button" id="dc-pb-prev" class="lk-chip" title="play the reply before this one (tap again to keep going back)" style="font:inherit;cursor:pointer;min-width:36px" aria-label="previous reply">&lt;</button> <button type="button" id="dc-autoplay-stop" class="lk-chip" title="Stop while it reads (drops the waiting ones); Play to hear the last one again" style="font:inherit;cursor:pointer;min-width:36px" aria-label="play / stop">&#9654;</button> <button type="button" id="dc-pb-pause" class="lk-chip" title="Pause the reading; tap again to carry on" style="font:inherit;cursor:pointer;min-width:36px;opacity:.45" aria-label="pause / resume">&#9208;</button> <button type="button" id="dc-pb-next" class="lk-chip" title="play the reply after this one" style="font:inherit;cursor:pointer;min-width:36px" aria-label="next reply">&gt;</button></div>   <!-- 1.0.334 (L 2026-11-24) -->
             </div>
             <div class="dc-panel" id="dc-rt-panel">
@@ -5243,14 +5244,29 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     try { if (ta.dataset.hfVoice && ta.value.trim() === String(text || '').trim()) { ta.value = ''; delete ta.dataset.hfVoice; ta.dispatchEvent(new Event('input', { bubbles: true })); } } catch (_) {}
                 }
                 const HF_CMD = /^(stop|pause|hands free off|handsfree off|stop listening|turn off hands free|cancel|never mind|nevermind|scratch that)$/;
+                const HF_WAKE = /^\s*(?:(?:hey|hi|ok|okay)[\s,.!]+)?drop[\s-]?lets?\b[\s,.:;!?-]*/i;
+                const hfWakeOn = () => { try { return localStorage.getItem('dc-hf-wake') === 'on'; } catch (_) { return false; } };
                 function heard(text) {
+                    if (hfWakeOn()) { const w = String(text || '').match(HF_WAKE); if (w && HF_CMD.test(norm(String(text).slice(w[0].length)))) text = String(text).slice(w[0].length); }
                     const n = norm(text);
                     if (hfNoise(n)) { hfClearBox(text); return listen(); }                             // drop empty, 1-letter, silence ghosts, and repeated-letter hiss
                     const mms = muteAsk(text); if (mms) { hfClearBox(text); return muteFor(mms); }
                     if (/^(stop|pause|hands free off|handsfree off|stop listening|turn off hands free)$/.test(n)) { hfClearBox(text); toggle(HF.tab, false); status('🎧 hands-free off'); return; }
                     if (/^(cancel|never mind|nevermind|scratch that)$/.test(n)) { hfClearBox(text); status('🎧 dropped'); return listen(); }
+                    // WAKE WORD (L 2026-12-08 "a setting to use the wake word, default off ... only respond if I've said droplet in the
+                    // beginning"): with dc-hf-wake = on, only speech that STARTS with "Droplet" (also "hey / ok Droplet", and whisper's
+                    // "drop let" / "droplets") is sent, minus the wake word. Everything else is dropped quietly. The commands above
+                    // (stop, pause, mute for N, cancel) still work without it, so hands-free can always be stopped by voice.
+                    let say = String(text).trim();
+                    if (hfWakeOn()) {
+                        const m = say.match(HF_WAKE);
+                        if (!m) { hfClearBox(text); show('listen', '\u{1F3A7} say \u201cDroplet, \u2026\u201d first'); return listen(); }
+                        say = say.slice(m[0].length).trim();
+                        if (hfNoise(norm(say))) { hfClearBox(text); show('listen', '\u{1F399}\uFE0F yes? listening\u2026'); return listen(); }
+                        say = say.charAt(0).toUpperCase() + say.slice(1);
+                    }
                     HF.lastReal = Date.now();
-                    send(String(text).trim());
+                    send(say);
                 }
                 const setPlayRec = () => { try { if (navigator.audioSession && navigator.audioSession.type !== 'play-and-record') navigator.audioSession.type = 'play-and-record'; } catch (_) {} };
                 function send(text, file) {
@@ -9115,6 +9131,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 ht.checked = !off;
                 ht.addEventListener('change', () => { try { if (ht.checked) localStorage.removeItem('dc-hf-think'); else localStorage.setItem('dc-hf-think', 'off'); } catch (_) {}
                     const H = window.__dcHF; if (H && H.think) H.think(ht.checked && H.state === 'wait'); }); } }
+        { const hw = $('#dc-hf-wake');   // hands-free wake word "Droplet" (this device; default off) - L 2026-12-08
+            if (hw) { try { hw.checked = localStorage.getItem('dc-hf-wake') === 'on'; } catch (_) {}
+                hw.addEventListener('change', () => { try { if (hw.checked) localStorage.setItem('dc-hf-wake', 'on'); else localStorage.removeItem('dc-hf-wake'); } catch (_) {}
+                    const st = $('#dc-chat-status'); if (st) st.textContent = hw.checked ? '\u{1F3A7} wake word on: start with \u201cDroplet, \u2026\u201d' : '\u{1F3A7} wake word off: hands-free sends everything it hears'; }); } }
         { const ap = $('#dc-autoplay');   // 1.0.334 auto-play replies (this device only)
             if (ap) { ap.checked = autoPlayOn();
                 ap.addEventListener('change', () => { DC.autoPlay = !!ap.checked;   // 1.0.430: this page only, reload = off
