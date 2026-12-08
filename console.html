@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.466"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.467"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -5265,14 +5265,20 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     sr.onerror = ev => { if (g !== HF.gen) return;
                         if (ev.error === 'no-speech' || ev.error === 'aborted') return;
                         HF.srFails++; if (HF.srFails >= 2 && canRec) { HF.mode = 'record'; status('🎧 phone speech stopped (' + ev.error + ') - recording instead, se transcribes'); } };
-                    sr.onend = () => { if (g !== HF.gen || done) return; clearInterval(timer);
+                    sr.onend = () => { clearInterval(timer); if (g !== HF.gen || done) return;
                         if ((finalT + interim).trim()) return finish();
                         if (!started) { HF.srFails++; if (HF.srFails >= 2 && canRec) HF.mode = 'record'; }
                         setTimeout(() => { if (g === HF.gen) listen(); }, started ? 150 : 600); };   // iOS ends a session every so often: just reopen
                     const t0 = Date.now();
-                    timer = setInterval(() => { if (last && Date.now() - last > 1500) finish();
-                        else if (!started && Date.now() - t0 > 3000) { HF.srFails++; if (HF.srFails >= 2 && canRec) { HF.mode = 'record'; status('🎧 phone speech will not start - recording instead, se transcribes'); listen(); } } }, 200);
-                    try { sr.start(); } catch (_) { HF.srFails++; if (canRec) HF.mode = 'record'; setTimeout(listen, 300); }
+                    // 1.0.467 (audit 12-07, same bug as onlinechat 1.6.25): the timer kept running after a no-start and called listen()
+                    // every 200 ms, stacking mic sessions on a flaky iPhone. Now: stop on a stale session, clear before any restart,
+                    // one retry with phone speech, then switch to recording.
+                    timer = setInterval(() => { if (g !== HF.gen || done) { clearInterval(timer); return; }
+                        if (last && Date.now() - last > 1500) finish();
+                        else if (!started && Date.now() - t0 > 3000) { clearInterval(timer); HF.srFails++;
+                            if (HF.srFails >= 2 && canRec) { HF.mode = 'record'; status('🎧 phone speech will not start - recording instead, se transcribes'); }
+                            listen(); } }, 200);
+                    try { sr.start(); } catch (_) { clearInterval(timer); HF.srFails++; if (canRec) HF.mode = 'record'; setTimeout(() => { if (g === HF.gen) listen(); }, 300); }
                 }
                 // 1.0.418 (L on the iPad: "it kept asking for allow"): Safari asks again on EVERY getUserMedia, so the mic stream + its level
                 // meter are opened ONCE per hands-free session and reused for every turn; released only on Off / leaving the tab / hidden page.
