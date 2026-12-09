@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.470"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.471"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -489,6 +489,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             #dc-console .dc-chat-input .dc-attach-btn, #dc-console .dc-chat-input .dc-emoji-btn { padding: 0 4px; }
             #dc-console .dc-chat-input .dc-btn.push { padding: 0 10px; }
         }
+        #dc-chat-log > [data-k]:not([data-k="__older"]), #dc-peer-log > .dc-bub[data-k] { content-visibility: auto; contain-intrinsic-size: auto 140px; }   /* 1.0.470: off-screen bubbles skip layout + paint */
+        .dc-older { text-align: center; padding: 6px 0; } .dc-older button { font: inherit; font-size: .8rem; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: inherit; cursor: pointer; }
         .dc-bub { max-width: 84%; min-width: 9em; padding: 9px 13px; border-radius: var(--dc-r-lg); font-size: calc(0.9rem * var(--dc-fs, 1)); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }   /* min-width: a one-word reply keeps its header on one line */
         /* the message body is not a button any more - only the ✎ is (2026-09-25) */
         .dc-bub .dc-fav { float: right; margin: -8px -10px 0 8px; border: 0; background: transparent; color: inherit; opacity: 0.35; cursor: pointer; font-size: calc(1.05rem * var(--dc-fs, 1)); line-height: 1; padding: 0; min-width: 36px; min-height: 36px; display: flex; align-items: center; justify-content: center; position: relative; z-index: 1; border-radius: 50%; }   /* 36px touch target (2026-09-18) */
@@ -1631,7 +1633,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             // that in the dropdown, otherwise call it Local"). Async callback, so TARGET_NAMES is long initialised.
             onValue(ref(database, `${DC.uid}/chat/bot/name`), s => { setBotName(s.val()); });
             onValue(ref(database, `${DC.base}/autocorrect`), s => { DC.autocorrect = s.val() || {}; });   // {own: word->fix, learned: word->{to,n}, never: word->n} for the live autocorrect
-            onValue(ref(database, `${DC.base}/memoryIndex`), s => { DC.memory = s.val() || []; });
+            { const memIdx = () => onValue(ref(database, `${DC.base}/memoryIndex`), s => { DC.memory = s.val() || []; });   // 1.0.470: after boot settles (only the send-time memory match reads it)
+              if (window.requestIdleCallback) requestIdleCallback(memIdx, { timeout: 8000 }); else setTimeout(memIdx, 4000); }
             onValue(ref(database, `${DC.base}/meta`), s => renderMeta(s.val() || {}));
             onValue(ref(database, '.info/connected'), s => { DC.fbConnected = s.val() === true; if (DC.fbConnected) { DC.wakeGraceUntil = Date.now() + 5000; setTimeout(outboxFlush, 600); } });
             onValue(ref(database, `${DC.base}/browserBusy`), s => { DC.browserBusy = s.val() || null; paintBrowserBusy(); });   // 1.0.331 browser-busy chip
@@ -1643,7 +1646,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             onValue(ref(database, `${DC.base}/usage`), s => renderUsage(s.val() || {}));
             if (DC.uid === HUB_OWNER_UID) siteChatStart();   // SITE CHAT panel (2026-10-21)
             // L 2026-10-11 "I want to see it" (Pilet's usage): the owner's card adds a Pilet line - only its today + last30 totals are read
-            if (DC.uid === HUB_OWNER_UID) ['today', 'last30'].forEach(k => onValue(ref(database, `${PILET_UID}/console/usage/${k}`), s => { DC.pilet = Object.assign(DC.pilet || {}, { [k]: s.val() || null }); if (DC.usage) renderUsageAdv(DC.usage); }));
+            DC.piletStart = () => { if (DC.piletOn || DC.uid !== HUB_OWNER_UID) return; DC.piletOn = true; ['today', 'last30'].forEach(k => onValue(ref(database, `${PILET_UID}/console/usage/${k}`), s => { DC.pilet = Object.assign(DC.pilet || {}, { [k]: s.val() || null }); if (DC.usage) renderUsageAdv(DC.usage); })); };   // 1.0.470: only when the Advanced usage card is drawn
             onValue(ref(database, `${DC.base}/settings/autoArchiveChars`), s => { DC.autoArchiveChars = Number(s.val() || 0); const b = $('#dc-auto-arch'); if (b && document.activeElement !== b) b.value = Math.round(DC.autoArchiveChars / 1000); updateThreadSize(DC.chatTurns || {}); });
             // FREEZE FIX (L 2026-11-12: "the screen froze, didn't redraw" with 4 tabs working - fixed only by closing the app):
             // (1) BATCHED REDRAW: a burst of turn updates (several busy tabs) used to run renderChat once per update, back to back;
@@ -4691,9 +4694,23 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (!keys.length && !R && DC.ownTurns === undefined && !favView) return;   // 1.0.169: turns not loaded yet - keep the skeleton blocks
             if (!keys.length) { log.innerHTML = '<div style="color:var(--muted);font-size:0.85rem;text-align:center;margin-top:20px">' + (favView ? 'No favorites yet. Tap the star on a reply to keep it here.' : DC.topic ? 'Nothing under # ' + esc(DC.topic) + ' yet. What you send now lands here and in All.' : (DC.guest && ($('#dc-chat-target') || {}).value === 'local') ? 'No turns yet. Say something - the Local assistant answers here.' : 'No turns yet. Say something to Droplet.') + '</div>'; DC.bubbleSig = {}; dcPwSync(); updateThreadSize(obj); reconcilePending(obj); return; }
             const clean = !!($('#dc-chat-enhance') && $('#dc-chat-enhance').checked);
-            const order = nf ? keys.slice().reverse() : keys;
+            // WINDOW (1.0.470, L 2026-12-08 "Part 1"): only the newest ~40 turns of this view are drawn (a tab with 120+ turns used to
+            // mount every bubble). Unread counts, pins, the tail and the landing still use ALL loaded turns (keys). The window never hides
+            // an unread reply (seen-marking needs its bubble) or the turn this tab was left at; "Load older" adds 40 more; a new view
+            // starts at 40 again.
+            const vKey = R ? R.owner + '/' + R.topic : (favView ? '\u2605' : (DC.topic || ''));
+            if (DC.winView !== vKey) { DC.winView = vKey; DC.winN = 40; }
+            let wStart = Math.max(0, keys.length - (DC.winN || 40));
+            if (wStart > 0 && !R && !favView) {
+                try { const sr = seenRead() || {}, skC = {}, sk = tp => skC[tp] || (skC[tp] = seenKeys(tp) || {});
+                    const fu = keys.findIndex(k => { const t = obj[k]; if (!t || t.s !== 'D' || t.pending) return false; const tp = t.topic || ''; return (t.ts || 0) > (sr[tp] || 0) && !sk(tp)[k]; });
+                    if (fu >= 0 && fu < wStart) wStart = Math.max(0, fu - 2); } catch (_) {}
+                try { const sp = tabSpots()[(DC.topic || '') + '|' + nf]; const ix = sp && sp.last ? keys.indexOf(sp.last) : -1; if (ix >= 0 && ix < wStart) wStart = Math.max(0, ix - 2); } catch (_) {}
+            }
+            const shown = wStart ? keys.slice(wStart) : keys;
+            const order = nf ? shown.slice().reverse() : shown;
             if (log.firstElementChild && !log.firstElementChild.dataset.k) log.innerHTML = '';   // drop the placeholder
-            const live = new Set(order);
+            const live = new Set(order); if (wStart) live.add('__older');
             for (const el of Array.from(log.children)) { if (!live.has(el.dataset.k)) { el.remove(); delete DC.bubbleSig[el.dataset.k]; } }
             let prev = null;
             for (const k of order) {
@@ -4707,12 +4724,21 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 if (el !== want) log.insertBefore(el, want);
                 prev = el;
             }
+            if (wStart) {   // the "Load older" row sits at the OLDEST end (top, or bottom when newest-first)
+                let ob = log.querySelector('[data-k="__older"]');
+                if (!ob) { ob = document.createElement('div'); ob.dataset.k = '__older'; ob.className = 'dc-older'; ob.innerHTML = '<button type="button"></button>';
+                    ob.firstChild.onclick = () => { const nf2 = newestFirst(), h0 = log.scrollHeight, t0 = log.scrollTop;
+                        DC.winN = (DC.winN || 40) + 40; renderChat(DC.chatTurns);
+                        if (!nf2) log.scrollTop = t0 + (log.scrollHeight - h0); }; }   // oldest-first: keep the view still while older turns go in above it
+                ob.firstChild.textContent = (nf ? '\u2193' : '\u2191') + ' Load ' + Math.min(40, wStart) + ' older (' + wStart + ' not shown)';
+                if (nf) { if (log.lastChild !== ob) log.appendChild(ob); } else if (log.firstChild !== ob) log.insertBefore(ob, log.firstChild);
+            }
             dcPwSync();
             if (R || favView) { DC.unseenLeft = null; latestSolid(); }   // no seen tracking here -> no unread pill aim
             const unseen = (!R && !favView) ? watchSeenChat(log, obj, DC.topic || '') : [];   // SEEN ON SCREEN (2026-11-09)
             // snap to the newest end only when the visible turns or the tab changed - a star toggle, an edit or a
             // reply landing in an existing bubble keeps your scroll position (2026-09-18)
-            const rsig = (R ? R.owner + '/' + R.topic : DC.topic) + '|' + nf + '|' + order.join(',');
+            const rsig = (R ? R.owner + '/' + R.topic : DC.topic) + '|' + nf + '|' + keys.join(',');   // all turns, not the window: Load older must not re-land
             // HIDDEN LOG = NO LANDING (2026-11-10, L: blank chat on the phone): a restored People thread (.dc-conv) or a closed console
             // hides the log (0 high) - landOn/snap then measured zero rects, used up the tab's one landing, and the log came back at a
             // random spot (blank area / oldest end). Wait: the ResizeObserver below re-runs this render once the log has a size.
@@ -7721,6 +7747,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         // Reads {base}/usage/console (published by kdaemon on every finished run). Account plan quotas are checked directly in Claude/Google.
         let _ucFilter = null, _ucShowAll = false, _ucMoreOpen = false;
         function renderUsageAdv(u) {
+            try { DC.piletStart && DC.piletStart(); } catch (_) {}
             const box = $('#dc-use'); if (!box) return;
             const c = u && u.console ? u.console : null;
             const f = u && u.firebase && typeof u.firebase.perDayGB === 'number' ? u.firebase : null;
@@ -10012,6 +10039,19 @@ peerUnrChip();
         const atEnd = first || force || (nf ? top <= 40 : h - top - log.clientHeight <= 40);
         return () => { log.dataset.view = view; log.dataset.nf = String(nf); log.scrollTop = atEnd ? (nf ? 0 : log.scrollHeight) : (nf ? top + (log.scrollHeight - h) : top); };
     }
+    // PEOPLE DIFF (1.0.470, L 2026-12-08 "Part 1"): every seen / react / decrypt / new-message event used to rebuild the whole thread
+    // (log.innerHTML). Now each bubble is keyed by data-k with its html as the signature: unchanged bubbles stay, changed ones are
+    // swapped, order is fixed in place - the same method as the console's own chat log.
+    function peerDiff(log, list, parts, emptyHtml) {
+        if (!parts) { log.innerHTML = emptyHtml; log._sig = {}; return; }
+        const sig = log._sig || (log._sig = {}), keys = list.map(m => String(m.__k)), live = new Set(keys), tpl = document.createElement('template');
+        for (const el of Array.from(log.children)) if (!el.dataset || !live.has(el.dataset.k)) { if (el.dataset) delete sig[el.dataset.k]; el.remove(); }
+        let prev = null;
+        parts.forEach((html, i) => { const k = keys[i];
+            let el = log.querySelector(`[data-k="${CSS.escape(k)}"]`);
+            if (!el || sig[k] !== html) { tpl.innerHTML = html; const fresh = tpl.content.firstElementChild; if (el) el.replaceWith(fresh); el = fresh; sig[k] = html; }
+            const want = prev ? prev.nextSibling : log.firstChild; if (el !== want) log.insertBefore(el, want); prev = el; });
+    }
     function renderMsgs(msgs) {
         const log = $('#dc-peer-log'); if (!log) return;
         lastMsgs = msgs; P.msgsFor = P.open;
@@ -10035,7 +10075,7 @@ peerUnrChip();
         // 2026-11-17 review #2: a new line of your OWN still lands on the newest end (you just sent it)
         const newestK = asc.length ? asc[asc.length - 1].__k : '', sentNow = !!newestK && asc[asc.length - 1].from === P.me && log.dataset.newest !== newestK && log.dataset.view === 't:' + P.open;
         const spot = peerKeepSpot(log, nf, 't:' + P.open, sentNow);
-        log.innerHTML = list.length ? list.map(m => { const me = m.from === P.me, tm = stamp(m.ts);
+        peerDiff(log, list, list.length ? list.map(m => { const me = m.from === P.me, tm = stamp(m.ts);
             const who = me ? 'You' : m.from === 'droplet' ? '💧 Droplet' : (m.name || P.dir[m.from] || 'them');
             const edit = (me || P.me === OWNER) && !m.snap ? '<button type="button" class="dc-edit" title="edit this message">✎</button>' : '';   // every own message, every message for the owner (L 2026-10-03 "edit every message in people's")
             // messenger kit: the quote is drawn from the (decrypted) original, so an E2E thread never stores quoted text in the clear
@@ -10049,8 +10089,8 @@ peerUnrChip();
             const cap = m.img && m.text === '📷 photo' ? '' : ex.jumbo ? `<span class="dc-jumbo">${esc(String(m.text).trim())}</span>` : rich(m.text) + ex.lp;
             const body = m.snap ? `<details class="psnap"><summary>📋 # ${esc(m.snap.topic)} · ${m.snap.lines} messages (tap to read)</summary>${lk(esc(m.text))}</details>`
                 : m.img && /^https:\/\/[^\s"'`<>]+$/.test(m.img) ? `<div class="dc-snaps"><img src="${esc(m.img)}" alt="photo" loading="lazy"></div>${cap}` : cap;   // .dc-snaps = tap for the full-size swipe viewer
-            return `<div class="dc-bub ${me ? 'me' : 'drop'}${m.from === 'droplet' ? ' dp' : ''}" data-k="${esc(m.__k)}">${m.snap ? '' : edit}<span class="who">${esc(who)} · ${tm}${tick}${m.edited ? ' · ✎ edited' : ''}</span>${qt}${body}${fl}${rx}<div class="ts">${tm}</div></div>`; }).join('')
-            : `<div style="opacity:.6;text-align:center;padding:10px">Say hi to ${esc(P.dir[P.other] || 'them')} 👋 - only the two of you can see this.</div>`;
+            return `<div class="dc-bub ${me ? 'me' : 'drop'}${m.from === 'droplet' ? ' dp' : ''}" data-k="${esc(m.__k)}">${m.snap ? '' : edit}<span class="who">${esc(who)} · ${tm}${tick}${m.edited ? ' · ✎ edited' : ''}</span>${qt}${body}${fl}${rx}<div class="ts">${tm}</div></div>`; }) : null,
+            `<div style="opacity:.6;text-align:center;padding:10px">Say hi to ${esc(P.dir[P.other] || 'them')} 👋 - only the two of you can see this.</div>`);
         spot(); log.dataset.newest = newestK;
         // SAME AS THE CONSOLE (L, 2026-09-27: "mirror the style into the messages with other users"): ✎ on your newest message
         // edits it; a triple-tap on any message opens the console's own message sheet (▶ play · ⚡ speed read · Delete on yours).
