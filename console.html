@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.476"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.477"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -2243,6 +2243,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         window.__dcIsCardStale = isCardStale;
         window.__dcCollectTabLinks = collectTabLinks;
         function setTopic(n) {
+            DC._dragSnap = null;
             saveTabSpot();
             closeTabLinksPop();
             const wasRemote = !!DC.remote;
@@ -2279,6 +2280,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         DC.remote = null;
         function enterRemote(r) {
             if (!r || !r.owner || !r.topic) return;
+            DC._dragSnap = null;
             closeTabLinksPop();
             if (!DC.remote) {
                 const ta0 = $('#dc-chat-in');
@@ -2729,6 +2731,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const phone = DC.isPhone();
             const ct = document.querySelector('.dc-tab[data-tab="ch"]'); if (ct) { ct.textContent = !DC.topic ? 'All' : (DC.topic === FAV_TAB ? FAV_TAB + ' Favorites' : tabIcon(DC.topic) + ' ' + DC.topic); ct.title = phone ? 'swipe the chat left/right to change topic - tap here to pick or add one' : ''; }
             const tin = $('#dc-chat-in'); if (tin) { if (!DC.basePlaceholder) DC.basePlaceholder = tin.placeholder; tin.placeholder = (DC.topic === FAV_TAB ? 'sends to All · ' : DC.topic ? '# ' + DC.topic + ' · ' : '') + (phone ? 'type here…' : DC.basePlaceholder); }
+            const prevScroll = bar.scrollLeft;
             bar.innerHTML = '';
             const chip = (label, name, n) => { const b = document.createElement('button'); b.type = 'button';
                 const waiting = name === '' ? pendAny : !!pend[name];
@@ -2802,16 +2805,23 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
               cb.onchange = () => { if (window.__dcTabsHide) window.__dcTabsHide.set(cb.checked); };
               lb.appendChild(cb); lb.appendChild(document.createTextNode('hide')); bar.appendChild(lb); }
             if (window.__dcTabsHide) window.__dcTabsHide.rendered();
+            bar.scrollLeft = prevScroll;
             snapTopicChip(false);
         }
         // SNAP (2026-09-29, L: "the tab listing will be away from the currently open one, make them snap to view"): center the
-        // active chip in the strip. The old keep-visible used offsetLeft while the phone strip was still hidden (0 width) - so it
-        // never moved; this measures on screen, and runs again when the strip opens and after a swipe.
-        function snapTopicChip(smooth) {
-            setTimeout(() => { const bar = $('#dc-topics'); const on = bar && bar.querySelector('.dc-topic.on'); if (!on || !bar.clientWidth) return;
-                const br = bar.getBoundingClientRect(), cr = on.getBoundingClientRect();
+        // active chip in the strip (or the just-dropped dragged chip so reordering stays centered in view). The old keep-visible
+        // used offsetLeft while the phone strip was still hidden (0 width) - so it never moved; this measures on screen, and runs
+        // again when the strip opens and after a swipe.
+        function snapTopicChip(smooth, targetName) {
+            setTimeout(() => { const bar = $('#dc-topics'); if (!bar || !bar.clientWidth) return;
+                const ds = (!targetName && DC._dragSnap && Date.now() < DC._dragSnap.until) ? DC._dragSnap : null;
+                const wantName = targetName || (ds && ds.name) || '';
+                const chip = (wantName && [...bar.querySelectorAll('.dc-topic[data-name]')].find(b => b.dataset.name === wantName))
+                    || bar.querySelector('.dc-topic.on');
+                if (!chip) return;
+                const br = bar.getBoundingClientRect(), cr = chip.getBoundingClientRect();
                 const want = bar.scrollLeft + (cr.left - br.left) - (bar.clientWidth - cr.width) / 2;
-                bar.scrollTo({ left: Math.max(0, want), behavior: smooth ? 'smooth' : 'auto' }); }, 0);   // a timer, not rAF: rAF waits for a painted frame
+                bar.scrollTo({ left: Math.max(0, want), behavior: (smooth || (ds && ds.smooth)) ? 'smooth' : 'auto' }); }, 0);   // a timer, not rAF: rAF waits for a painted frame
         }
         // SWIPE (mobile): left = next tab, right = previous tab. Horizontal, quick and clearly not a scroll - otherwise ignored.
         // the label that flashes after a swipe: topic name, position, and the console's close X (the bar has no X on a phone)
@@ -2850,7 +2860,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (DC.swipeN < 3) return false;
             DC.swipeN = 0; return true;
         }
-        function openTopicBar() { const b = $('#dc-topics'); if (b) b.classList.add('open'); snapTopicChip(false); }
+        function openTopicBar() { DC._dragSnap = null; const b = $('#dc-topics'); if (b) b.classList.add('open'); snapTopicChip(false); }
         function stepTopic(dir) {
             // COMPOSE LOCK (2026-10-01, L: "if I'm finalizing a message don't let me swipe tabs, so it doesn't move which tab
             // it posts in"): a swipe while the box has text is ignored, with a hint. Tapping a tab on purpose still works.
@@ -4123,6 +4133,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 const names = [...bar.querySelectorAll('.dc-topic[data-name]')].map(b => b.dataset.name);
                 const upd = {}; names.forEach((n, i) => { upd[`${topicKey(n)}/name`] = n; upd[`${topicKey(n)}/order`] = i; });
                 DC.topicList = DC.topicList || {}; names.forEach((n, i) => { const k = topicKey(n); DC.topicList[k] = Object.assign({}, DC.topicList[k], { name: n, order: i }); });   // local copy now, no flicker
+                if (c && c.dataset.name) DC._dragSnap = { name: c.dataset.name, until: Date.now() + 2500, smooth: true };
                 renderTopics();
                 if (DC.base && names.length) { try { await update(ref(database, `${DC.base}/chat/topics`), upd); } catch (e) { console.warn('tab order save failed', e); } }
             };
@@ -4187,7 +4198,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             window.addEventListener('pointermove', e => {
                 if (!down || DC._tabDrag) return;
                 const dx = e.clientX - sx;
-                if (!moved && Math.abs(dx) > 6) { moved = true; bar.classList.add('dragging'); }
+                if (!moved && Math.abs(dx) > 6) { moved = true; DC._dragSnap = null; bar.classList.add('dragging'); }
                 if (moved) { bar.scrollLeft = sl - dx; e.preventDefault(); }
             });
             const end = () => {
