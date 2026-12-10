@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="version" content="1.0.25">
+  <meta name="version" content="1.0.26">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
   <title>Jobs</title>
   <link rel="stylesheet" href="../assets/css/online.css" />
@@ -27,6 +27,7 @@
     .contact-row .ct-del.armed { background: var(--danger); border-color: var(--danger); color: var(--on-primary); }
     .contacts-cell { max-width: 260px; white-space: normal; font-size: 12px; line-height: 1.35; }
     .contacts-cell > div + div { margin-top: 3px; padding-top: 3px; border-top: 1px solid var(--border); }
+    td.phone-column.contacts-cell > a, td.email-column.contacts-cell > a { display: block; white-space: nowrap; }   /* one phone / email per line */
     .contact-form { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
     .contact-form input { margin: 0; width: 100%; box-sizing: border-box; }
     .contact-form[hidden] { display: none; }
@@ -129,6 +130,8 @@
       <label><input type="checkbox" class="toggle-column" value="project-column" checked /> Project</label>
       <label><input type="checkbox" class="toggle-column" value="address-column" /> Address</label>
       <label><input type="checkbox" class="toggle-column" value="contacts-column" /> Contacts</label>
+      <label><input type="checkbox" class="toggle-column" value="phone-column" /> Phone</label>
+      <label><input type="checkbox" class="toggle-column" value="email-column" /> Email</label>
       <label><input type="checkbox" class="toggle-column" value="sensorcount-column" /> Devices</label>
       <label><input type="checkbox" class="toggle-column" value="odometer-column" /> Mileage</label>
       <label><input type="checkbox" class="toggle-column" value="location-column" /> Location</label>
@@ -146,6 +149,8 @@
               <th class="project-column">Project</th>
               <th class="address-column">Address</th>
               <th class="contacts-column">Contacts</th>
+              <th class="phone-column">Phone</th>
+              <th class="email-column">Email</th>
               <th class="sensorcount-column">Devices</th>
               <th class="start-odometer-column odometer-column">Start Odo</th>
               <th class="end-odometer-column odometer-column">End Odo</th>
@@ -1131,6 +1136,24 @@
           contactsC.appendChild(contactTextEl(c, ""));
         });
       }
+      // Phone / Email columns (read-only): EVERY phone / email of every contact on the job, one per line, tappable.
+      const phoneC = col("phone-column"), emailC = col("email-column");
+      const fillLinks = (cell, values, href) => {
+        if (!cell) return;
+        cell.classList.add("contacts-cell");
+        const seen = new Set();
+        values.forEach(v => {
+          const k = v.key; if (!k || seen.has(k)) return;
+          if (seen.size) cell.appendChild(document.createTextNode("\n"));
+          seen.add(k);
+          const a = document.createElement("a"); a.href = href(v.text); a.textContent = v.text; cell.appendChild(a);
+        });
+      };
+      if (phoneC || emailC) {
+        const cl = displayContacts(task);
+        fillLinks(phoneC, cl.filter(c => c.phone).map(c => ({ key: phoneDigits(c.phone) || c.phone, text: c.phone })), telHref);
+        fillLinks(emailC, cl.filter(c => c.email).map(c => ({ key: c.email.toLowerCase(), text: c.email })), e => "mailto:" + encodeURIComponent(e).replace(/%40/g, "@"));
+      }
       if (soC) soC.innerText = task.startOdometer || "";
       if (eoC) eoC.innerText = task.endOdometer || "";
       if (distC) distC.innerText = task.endOdometer ? calcDist(task.startOdometer, task.endOdometer) : "";
@@ -1262,7 +1285,7 @@
       const q = String(searchTaskInput?.value || "").trim();
       const rows = Array.from(document.querySelectorAll("#task-log tbody tr"));
       if (!q) { rows.forEach(r => r.style.display = r.classList.contains("excluded-by-date") ? "none" : ""); return; }
-      const records = rows.map(row => ({ row, name: row.querySelector(".name-column")?.innerText || "", project: row.querySelector(".project-column")?.innerText || "", notes: row.querySelector(".notes-column")?.innerText || "", address: row.querySelector(".address-column")?.innerText || "", contacts: row.querySelector(".contacts-column")?.innerText || "" }));
+      const records = rows.map(row => ({ row, name: row.querySelector(".name-column")?.innerText || "", project: row.querySelector(".project-column")?.innerText || "", notes: row.querySelector(".notes-column")?.innerText || "", address: row.querySelector(".address-column")?.innerText || "", contacts: [".contacts-column", ".phone-column", ".email-column"].map(s => row.querySelector(s)?.textContent || "").join(" ") }));
       let matches = taskSearchHelper ? taskSearchHelper.filter(records, q) : records.filter(r => { const lq = q.toLowerCase(); return r.name.toLowerCase().includes(lq) || r.project.toLowerCase().includes(lq) || r.notes.toLowerCase().includes(lq) || r.address.toLowerCase().includes(lq) || r.contacts.toLowerCase().includes(lq); });
       const allowed = new Set(matches.map(r => r.row));
       rows.forEach(r => { if (r.classList.contains("excluded-by-date")) { r.style.display = "none"; return; } r.style.display = allowed.has(r) ? "" : "none"; });
