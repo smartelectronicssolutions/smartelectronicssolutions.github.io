@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.474"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.475"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -2432,8 +2432,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     for (const [v, t] of os) { const o = document.createElement('option'); o.value = v; o.dataset.base = t; o.textContent = t; og.appendChild(o); }
                     sel.appendChild(og); }
                 sel.dataset.mbsig = sig; }
-            [...sel.options].forEach(o => { o.textContent = o.dataset.base + (sw ? (o.value === sw ? ' (switching…)' : '') : (o.value === cur ? ' (in use)' : '')); });
-            sel.value = sw || cur; sel.disabled = !!sw; sel.style.opacity = '';
+            const localOn = (($('#dc-chat-target') || {}).value) === 'local';
+            [...sel.options].forEach(o => { o.textContent = o.dataset.base + (sw ? (o.value === sw ? ' (switching…)' : '') : (!localOn && o.value === cur ? ' (in use)' : '')); });
+            if (!localOn) sel.value = sw || cur;
+            sel.disabled = !!sw; sel.style.opacity = '';
             if (txt) txt.textContent = '🧠';   // 2026-11-27 L: 'change dropdown from saying main brain to just the Brain emoji' (the hover title still says it)
             if (lbl) lbl.title = (sw ? 'Switching the main brain to ' + sw + '. ' : 'Main brain now: ' + cur + '. ')
                 + 'Switches which brain answers messages from tabs with no pencil model (Claude or Gemini). A tab with its own pencil model keeps it. '
@@ -2456,7 +2458,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (!o) { o = document.createElement('option'); o.value = LOCAL_PICK; o.dataset.lo = '1';
                 if (grouped) { const og = document.createElement('optgroup'); og.label = 'Local'; og.dataset.lo = '1'; og.appendChild(o); sel.appendChild(og); } else sel.appendChild(o); }
             else if ((grouped ? o.parentNode : o) !== sel.lastElementChild) sel.appendChild(grouped ? o.parentNode : o);   // stays the last row
-            const t = lo.textContent.trim() || 'Bot'; o.dataset.base = t; if (o.textContent !== t) o.textContent = t;   // just the name (L 2026-11-27: no "(this device)")
+            const t = lo.textContent.trim() || 'Bot'; o.dataset.base = t;   // just the name (L 2026-11-27: no "(this device)")
+            const lblTxt = (tsel.value === 'local') ? t + ' (in use)' : t;
+            if (o.textContent !== lblTxt) o.textContent = lblTxt;
             const off = !DC.daemonOn && (!!DC.guest || !!DC.lastMeta);
             [...sel.options].forEach(x => { if (x === o) return;
                 if (off) { if (!x.disabled) { x.disabled = true; x.dataset.lod = '1'; } }
@@ -8084,10 +8088,11 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 if (!DC.modelMainOpts) DC.modelMainOpts = [...sel.querySelectorAll('option[data-g="main"]')];   // 1.0.372 flat list: the main-session rungs
                 if (noSess) DC.modelMainOpts.forEach(o => o.remove());
                 else if (DC.modelMainOpts.length && !DC.modelMainOpts[0].parentNode) { const first = sel.querySelector('option[data-g="all"]'); DC.modelMainOpts.forEach(o => sel.insertBefore(o, first)); }
+                const localOn = (($('#dc-chat-target') || {}).value) === 'local';
                 { const dm = DC.defaultModel || ''; if (dm || noSess) {
                     const ph = DC.modelPh || (DC.modelPh = sel.querySelector('option[value=\"\"]'));
                     [...sel.options].forEach(o => { if (o.dataset.base == null) o.dataset.base = o.value === '' ? 'unknown' : o.textContent; o.textContent = o.dataset.base; });
-                    if (ph) { if (noSess) { if (!ph.parentNode) sel.insertBefore(ph, sel.firstChild); ph.textContent = mm.modelLabel ? mm.modelLabel + ' (in use)' : 'Default'; } else ph.remove(); }   // Pi 2026-11-23 (L: the model says Default, land on what is present): name the model the daemon reported
+                    if (ph) { if (noSess) { if (!ph.parentNode) sel.insertBefore(ph, sel.firstChild); ph.textContent = (mm.modelLabel && !localOn) ? mm.modelLabel + ' (in use)' : (mm.modelLabel || 'Default'); } else ph.remove(); }   // Pi 2026-11-23 (L: the model says Default, land on what is present): name the model the daemon reported
                     sel.style.opacity = ''; sel.value = dm; if (sel.value !== dm) sel.value = '';
                     const nm = dm ? ((tabModelList().find(x => x[0] === dm) || [dm, dm])[1]) : 'Default';
                     if (lbl) lbl.title = dm ? 'Every tab without its own pencil model answers on ' + nm + '. ' + (noSess ? 'Pick Default to go back' : 'Pick a Claude model to go back to the main session') + '; a tab with its own pencil model keeps it.'
@@ -8118,7 +8123,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 // the box names what is IN USE: the current model reads "Opus (in use)", a pick in flight "Fable (switching…)", and the
                 // blank row says "unknown" instead of "switch to…" (which read like an instruction and made the box look stuck)
                 [...sel.options].forEach(o => { if (o.dataset.base == null) o.dataset.base = o.value === '' ? 'unknown' : o.textContent;
-                    o.textContent = (pend && o.value === pend.v) ? o.dataset.base + ' (switching…)' : (!pend && o.value && o.value === want) ? o.dataset.base + ' (in use)' : o.dataset.base; });
+                    o.textContent = (pend && o.value === pend.v) ? o.dataset.base + ' (switching…)' : (!pend && !localOn && o.value && o.value === want) ? o.dataset.base + ' (in use)' : o.dataset.base; });
                 const has = !!want && [...sel.options].some(o => o.value === want);
                 // 1.0.219 (L 2026-11-15 "when I click on it, unknown is an option"): iOS ignores `hidden` on an <option>, so the blank row
                 // stayed in the phone's picker. It is now taken OUT of the list while a model is known, and put back only when none is.
@@ -9144,7 +9149,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             // unless 🧠 Remember is ticked, a page load ignores the stored pick and starts on Droplet; syncTarget() then steps down to the next
             // best (option order = rank) when Droplet is not offered or, for a guest, has no live daemon.
             if (key === 'dc_target') { let keep = null; try { keep = localStorage.getItem('dc_brain_keep'); } catch (_) {} if (keep !== '1') v = null; }
-            if (v !== null) { if (el.type === 'checkbox') el.checked = v === '1'; else el.value = v; }
+            if (v !== null) { if (el.type === 'checkbox') el.checked = v === '1'; else { el.value = v; if (key === 'dc_target' && v === 'local') DC.userPickedTarget = true; } }
             el.addEventListener('change', () => { try { localStorage.setItem(key, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value); } catch (_) {} });
         }
         { const bk = document.getElementById('dc-brain-keep');
@@ -9215,7 +9220,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             // goes back to the provider first; picking the row that is already in use does only that.
             { const tsl = $('#dc-chat-target'), go = (val, hand) => { tsl.value = val; DC.userPickedTarget = hand; DC.autoLocal = false; tsl.dispatchEvent(new Event('change', { bubbles: true })); };
                 if (v === '__local') { if (tsl && tsl.value !== 'local') go('local', true); else if (DC.syncModelSel) DC.syncModelSel(); return; }
-                if (tsl && tsl.value === 'local') { const o = ms.selectedOptions[0], inUse = !!o && / \(in use\)$/.test(o.textContent || '');
+                if (tsl && tsl.value === 'local') { const o = ms.selectedOptions[0], curMb = kdAb('mainBrain') ? mbCur() : '', curLeg = !kdAb('mainBrain') && !kdNoSession() ? String(((DC.lastMeta || {}).modelLabel) || '').toLowerCase().split(/\s+/)[0] : '';
+                    const inUse = (!!curMb && v === curMb) || (!!curLeg && v === curLeg) || (!!o && / \(in use\)$/.test(o.textContent || ''));
                     go('droplet', false); if (inUse || v === (DC.defaultModel || '')) { if (DC.syncModelSel) DC.syncModelSel(); return; } } }
             // 1.0.378 MAIN BRAIN: on a daemon with meta.abilities.mainBrain a pick queues {kind:'main_brain', brain} (same job shape as wake) -
             // no /model typed, settings/defaultTabModel never touched. The option already in use = no job.
