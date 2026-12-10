@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.472"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.473"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -490,6 +490,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             #dc-console .dc-chat-input .dc-btn.push { padding: 0 10px; }
         }
         #dc-chat-log > [data-k]:not([data-k="__older"]), #dc-peer-log > .dc-bub[data-k] { content-visibility: auto; contain-intrinsic-size: auto 140px; }   /* 1.0.470: off-screen bubbles skip layout + paint */
+        #dc-chat-log.dc-jumping > [data-k], #dc-peer-log.dc-jumping > .dc-bub[data-k] { content-visibility: visible; }   /* 1.0.473: exact heights while jumping to an off-screen unread bubble */
         .dc-older { text-align: center; padding: 6px 0; } .dc-older button { font: inherit; font-size: .8rem; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: inherit; cursor: pointer; }
         .dc-bub { max-width: 84%; min-width: 9em; padding: 9px 13px; border-radius: var(--dc-r-lg); font-size: calc(0.9rem * var(--dc-fs, 1)); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }   /* min-width: a one-word reply keeps its header on one line */
         /* the message body is not a button any more - only the ✎ is (2026-09-25) */
@@ -4938,7 +4939,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 if (el && landOn(log, el, nf, () => updateLatestPill(log, nf))) return;
                 snapChatEnd(log, nf); return;
             }
-            snapChatEnd(log, nf); showUnreadPill(log, nf, list.length, list[0]);
+            snapChatEnd(log, nf);
+            const unrKeys = unseen.map(u => u.k);
+            if (unrKeys.length) showUnreadPill(log, nf, unrKeys.length, unrKeys[0]);
         }
         function showUnreadPill(log, nf, n, k) {
             const host = $('.dc-chat'); if (!host || !log) return;
@@ -4947,7 +4950,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 p = document.createElement('button'); p.type = 'button'; p.className = 'dc-latest dc-unr';
                 wireChipSwipe(p, 'unread');   // 1.0.241: swipe it away for this visit
                 p.addEventListener('mousedown', e => e.preventDefault());   // same keyboard keep as the latest pill (1.0.200)
-                p.onclick = () => { const k2 = p.dataset.k, nf2 = newestFirst(); hideUnreadPill();
+                p.onclick = () => { const k2 = p.dataset.k, nf2 = newestFirst(); clearTimeout(DC.aimT); hideUnreadPill();
                     landOn(log, () => log.querySelector(`[data-k="${CSS.escape(k2)}"]`), nf2, () => updateLatestPill(log, nf2)); };
                 host.appendChild(p);
             }
@@ -4987,9 +4990,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         }
         function snapChatEnd(log, nf) {
             if (!log) return;
+            const gen = DC.jumpGen || 0;
             const put = () => { log.scrollTop = nf ? 0 : log.scrollHeight; return log.scrollTop; };
             let at = put();
-            DC.reSnap = () => { if (Math.abs(log.scrollTop - at) <= 4) at = put(); };
+            DC.reSnap = () => { if ((DC.jumpGen || 0) === gen && Math.abs(log.scrollTop - at) <= 4) at = put(); };
             requestAnimationFrame(() => DC.reSnap());
             setTimeout(() => DC.reSnap(), 90);
             setTimeout(() => DC.reSnap(), 400);
@@ -6216,6 +6220,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         function landOn(log, el, nf, after) {   // el = the bubble, or a function returning it (People redraws its log with innerHTML, so a held element goes stale)
             const pick = typeof el === 'function' ? el : () => el;
             if (!log || !pick()) return false;
+            const gen = (DC.jumpGen = (DC.jumpGen || 0) + 1);   // 1.0.473: retire any prior snapChatEnd / restoreSpot / landOn in flight
+            log.classList.add('dc-jumping');   // 1.0.473: lay out off-screen bubbles so content-visibility: auto (140px stub) never misses the target
+            const doneJump = () => { if ((DC.jumpGen || 0) === gen) log.classList.remove('dc-jumping'); };
             const put = () => { const e = pick(); if (!e || !e.isConnected || !log.clientHeight) return log.scrollTop;   // hidden log: rects are all 0
                 const lr = log.getBoundingClientRect(), er = e.getBoundingClientRect();
                 // newest-first lines the bubble up with the BOTTOM edge - but a bubble taller than the view then opened on its LAST line
@@ -6224,19 +6231,18 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 log.scrollTop += nf && !tall ? (er.bottom - lr.bottom + 8) : (er.top - lr.top - 8); return log.scrollTop; };
             // 'untouched' = no wheel/touch/key from you yet. Not a scrollTop compare: during boot the log is still laying out, the browser
             // clamps scrollTop, and the compare read that clamp as you scrolling - so it gave up and the view sat at a random spot.
-            let touched = false; const touch = () => { touched = true; };
+            let touched = false; const touch = () => { touched = true; doneJump(); };
             ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(ev => log.addEventListener(ev, touch, { once: true, passive: true }));
+            log.style.overflow = 'hidden';   // stop iOS momentum scroll before measuring/jumping (same fix as latest pill)
             put();
-            // JUMP GENERATION (1.0.210, L: "sometimes it will back scroll after pressing latest so you have to latest again"): this
-            // re-assert ran for 4 s + on every resize, and the pill / the message box are outside the log so a tap there never set
-            // `touched` - a landing still in flight dragged you back up-thread. Any explicit jump bumps DC.jumpGen and retires it.
-            const gen = DC.jumpGen || 0;
             const again = () => { if (!touched && (DC.jumpGen || 0) === gen) put(); };
             if (log.id === 'dc-chat-log') DC.reSnap = again;
-            requestAnimationFrame(again); [90, 400, 900, 1500, 2500, 4000].forEach(ms => setTimeout(again, ms));
+            requestAnimationFrame(() => { log.style.overflow = ''; again(); });
+            [90, 400, 900, 1500, 2500, 4000].forEach(ms => setTimeout(again, ms));
             // bubbles keep growing after the first paint (markdown, pictures, the suggested-reply chip at the tail) and on newest-first that
             // growth sits ABOVE the target, pushing it off screen - re-assert on every size change for 5 s while the view is untouched
-            if (window.ResizeObserver) { const ro = new ResizeObserver(again); Array.from(log.children).forEach(c => ro.observe(c)); setTimeout(() => ro.disconnect(), 5000); }
+            if (window.ResizeObserver) { const ro = new ResizeObserver(again); Array.from(log.children).forEach(c => ro.observe(c)); setTimeout(() => { ro.disconnect(); doneJump(); }, 5000); }
+            else setTimeout(doneJump, 4200);
             if (after) after();
             return true;
         }
