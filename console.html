@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.478"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.479"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -7496,13 +7496,14 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (n) el.textContent = `\u23f8 ${n} message${n === 1 ? '' : 's'} waiting for signal`;
             else if (el.textContent.startsWith('\u23f8')) el.textContent = '';
         }
-        let outboxBusy = false;
+        let outboxBusy = false, sendQBusy = false;
+        DC.sendQ = DC.sendQ || []; window.__dcSendQ = DC.sendQ;
         async function outboxFlush() {
             if (outboxBusy || DC.fbConnected === false) return;
             const queue = outboxRead();
             if (!queue.length || !DC.base) return;
             const ta = $('#dc-chat-in');
-            if (sendChatBusy || (ta && ta.value.trim())) { setTimeout(outboxFlush, 3000); return; }   // don't clobber an active send or live draft
+            if (sendChatBusy || sendQBusy || (DC.sendQ && DC.sendQ.length) || (ta && ta.value.trim())) { setTimeout(outboxFlush, 3000); return; }   // don't clobber an active send or live draft
             outboxBusy = true;
             const keepDraft = ta ? ta.value : '';
             try {
@@ -7511,13 +7512,16 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     DC.sendTopicOnce = item.topic || '';         // route into the tab it was typed in without mutating DC.topic
                     DC._lastSendOk = false;
                     if (ta) ta.value = item.text;
+                    DC._fromOutbox = true;
                     await sendChat();                            // the real path, not a copy of it
+                    DC._fromOutbox = false;
                     if (!DC._lastSendOk) break;                  // failed: leave item untouched in outbox, no duplicate churn
                     outboxWrite(outboxRead().filter(x => x.ts !== item.ts));
                 }
             } catch (e) {
                 console.warn('outbox flush stopped:', e);        // whatever is left stays queued
             } finally {
+                DC._fromOutbox = false;
                 DC.sendTopicOnce = undefined;
                 if (ta && keepDraft && !ta.value) ta.value = keepDraft;
                 outboxBusy = false;
@@ -7592,24 +7596,88 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 return '';
             } catch (e) { return 'Could not save it: ' + (e.message || e); }
         }
+        function _paintSendQ(active = sendQBusy) {
+            const st = $('#dc-chat-status'); if (!st) return;
+            const n = (DC.sendQ || []).length + (active ? 1 : 0);
+            if (n > 0) st.textContent = n > 1 ? `⏳ sending queue (${n})…` : 'sending…';
+            else if (/^(?:sending…|⏳ sending queue)/.test(st.textContent)) st.textContent = '';
+        }
+        async function drainSendQ() {
+            if (sendQBusy) return;
+            sendQBusy = true;
+            try {
+                while (DC.sendQ.length) {
+                    const item = DC.sendQ.shift();
+                    _paintSendQ(true);
+                    try {
+                        let timedOut = false;
+                        const p = sendChatOnce(item.pkt);
+                        p.finally(() => item.resolve()).catch(() => {});
+                        await Promise.race([p, new Promise(res => setTimeout(() => { timedOut = true; res(); }, 6000))]);
+                        if (timedOut) {
+                            const st = $('#dc-chat-status');
+                            if (st) st.textContent = '⏸ weak signal - queued in background; keep typing';
+                        }
+                    } catch (e) { item.resolve(); }
+                }
+            } finally {
+                sendQBusy = false;
+                _paintSendQ(false);
+            }
+        }
         function sendChat() {
             try { const _hv = (($('#dc-chat-in') || {}).value || '').trim(); if (_hv) { DC.cmdHist = DC.cmdHist || []; if (DC.cmdHist[DC.cmdHist.length - 1] !== _hv) { DC.cmdHist.push(_hv); if (DC.cmdHist.length > 50) DC.cmdHist.shift(); } } DC.cmdHistPos = -1; } catch (_) {}   // up-arrow recalls sent messages (2026-11-08)
             try { const r = window.__dcWpmTake && window.__dcWpmTake(); if (r && DC.base) push(ref(database, `${DC.base}/wpm`), { t: Date.now(), w: Math.round((r.c / 5) / (r.ms / 60000)), c: r.c, m: matchMedia('(pointer: coarse)').matches ? 'phone' : 'desk' }).catch(() => {}); } catch (_) {}   // WPM log (2026-10-22)
-            if (sendChatBusy) { DC.sendTopicOnce = undefined; DC.noBotOnce = false; const st = $('#dc-chat-status'); if (st && !st.textContent) st.textContent = '\u2728 finishing\u2026'; return sendChatBusy; }
-            // WEAK SIGNAL (2026-10-30, L: "Send or enter isn't always working"): Firebase's set() does not reject without a connection, it
-            // just waits, so one stuck message held this lock and the disabled ▲ and every later Enter / tap did nothing. After 6 s the box is
-            // already empty, so let go: the stuck write still lands by itself when the signal returns. An edit keeps its text, so it stays locked.
-            const p = sendChatOnce();
-            sendChatBusy = p;
-            const release = setTimeout(() => {
-                if (sendChatBusy !== p || DC.editKey) return;
-                sendChatBusy = null;
-                const sb = $('#dc-chat-send'), st = $('#dc-chat-status');
-                if (sb) sb.disabled = false;
-                if (st) st.textContent = '⏸ weak signal - that one sends when the connection is back; you can keep going';
-            }, 6000);
-            p.finally(() => { clearTimeout(release); if (sendChatBusy === p) sendChatBusy = null; }).catch(() => {});
-            return p;
+            const ta = $('#dc-chat-in'), sendTabNow = DC.topic;
+            const targetNow = (!DC.noBotOnce && DC.sendTopicOnce === undefined && !DC.mainSession && botTabOn(sendTabNow)) ? 'local' : (($('#dc-chat-target') && $('#dc-chat-target').value) || 'droplet');
+            // Direct locked path only for in-place edit or ⌘ YubiKey command prompt
+            if (DC.editKey || targetNow === 'command') {
+                if (sendChatBusy) { DC.sendTopicOnce = undefined; DC.noBotOnce = false; const st = $('#dc-chat-status'); if (st && !st.textContent) st.textContent = '\u2728 finishing\u2026'; return sendChatBusy; }
+                const p = sendChatOnce(null);
+                sendChatBusy = p;
+                const release = setTimeout(() => {
+                    if (sendChatBusy !== p || DC.editKey) return;
+                    sendChatBusy = null;
+                    const sb = $('#dc-chat-send'), st = $('#dc-chat-status');
+                    if (sb) sb.disabled = false;
+                    if (st) st.textContent = '⏸ weak signal - that one sends when the connection is back; you can keep going';
+                }, 6000);
+                p.finally(() => { clearTimeout(release); if (sendChatBusy === p) sendChatBusy = null; }).catch(() => {});
+                return p;
+            }
+            // Non-blocking client JS FIFO queue (L 2026-12-10): capture & clear composer in 0 ms so rapid chats never clog
+            const KIT = window.__dcKit;
+            if (KIT && KIT.uploading()) { $('#dc-chat-status').textContent = '📎 still uploading - one sec'; return Promise.resolve(); }
+            if (KIT && KIT.failed()) { $('#dc-chat-status').textContent = `⚠ ${KIT.failed()} attachment${KIT.failed() > 1 ? 's' : ''} didn't upload - tap ✕ on it, then re-attach (or send without it)`; return Promise.resolve(); }
+            let raw = ta ? ta.value.trim() : '';
+            if (!raw && KIT && KIT.hasAtt()) raw = KIT.attLabel();
+            if (!raw || !DC.base) { DC.sendTopicOnce = undefined; DC.noBotOnce = false; return Promise.resolve(); }
+            if (DC.remote) { DC.sendTopicOnce = undefined; DC.noBotOnce = false; $('#dc-chat-status').textContent = `view only - talk to ${DC.remote.name || 'them'} in 👥`; return Promise.resolve(); }
+            const forcedTopic = DC.sendTopicOnce; DC.sendTopicOnce = undefined;
+            const noBot = !!DC.noBotOnce; DC.noBotOnce = false;
+            const hfSendOnce = !!DC.hfSendOnce; DC.hfSendOnce = false;
+            const fromOutbox = !!DC._fromOutbox; DC._fromOutbox = false;
+            const sendTab = sendTabNow, sendTopic = (sendTab && sendTab !== FAV_TAB) ? sendTab : '';
+            const target = (!noBot && forcedTopic === undefined && !DC.mainSession && botTabOn(sendTab)) ? 'local' : (($('#dc-chat-target') && $('#dc-chat-target').value) || 'droplet');
+            const enhOn = !!($('#dc-chat-enhance') && $('#dc-chat-enhance').checked) && target !== 'command' && !raw.startsWith('/');
+            const voiceDraft = ta.dataset.hfVoice === '1' || !!(window.__dcVoiceDraft && window.__dcVoiceDraft());
+            if (enhOn && window.__dcTidy) raw = window.__dcTidy(raw);
+            if (!raw.startsWith('/')) { const dd = dedupeDictation(raw); if (dd.removed) raw = dd.text; }
+            const checkTopic = forcedTopic !== undefined ? (forcedTopic || '') : sendTopic;
+            const encOn = tabEncOn(checkTopic), encMode = encModeNow(checkTopic);
+            if (encOn && !encSecret(encMode)) { $('#dc-chat-status').textContent = '⚠ Enter your passphrase first - nothing was sent'; return Promise.resolve(); }
+            const wantPing = !!($('#dc-chat-ping') && $('#dc-chat-ping').checked);
+            const who = target === 'local' ? (DC.botWho || 'Bot') : target === 'droplet' ? (DC.instName || 'Droplet') : (CHAT_WHO[target] || 'Droplet');
+            const kx = KIT ? KIT.take() : { turn: {}, pre: '', post: '' };
+            if (ta) { ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true })); delete ta.dataset.hfVoice; ta.focus(); }
+            if (voiceDraft && window.__dcLiveReset) window.__dcLiveReset();
+            const sb = $('#dc-chat-send'); if (sb) sb.disabled = false;
+            if (!(kx.turn && kx.turn.replyTo) && !DC.remote) { const lg = $('#dc-chat-log'); if (lg) { DC.jumpGen = (DC.jumpGen || 0) + 1; hideUnreadPill(); snapChatEnd(lg, newestFirst()); } }
+            let resFn; const doneP = new Promise(r => { resFn = r; });
+            DC.sendQ.push({ pkt: { raw, forcedTopic, noBot, sendTab, sendTopic, target, enhOn, voiceDraft, wantPing, who, kx, hfSendOnce, fromOutbox }, resolve: resFn });
+            _paintSendQ();
+            drainSendQ();
+            return doneP;
         }
         // DUPLICATE DICTATION (L 2026-11-13, job -P6K6qFoa3uww2h8p_cb): iOS voice-to-text sent the whole paragraph twice, glued with
         // no space ("...of laborCan you open up..."), with enhance OFF. At send: if the text is (nearly) the same words twice in a row,
@@ -7674,49 +7742,40 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         }
         window.__dcDedupeDictation = dedupeDictation;   // test hook
 
-        async function sendChatOnce() {
-            // CARD ANSWERS STAY WITH THE CARD (L 2026-11-02 "why not just in the All tab"): a tap on a card sends into the card's own
-            // tab (untagged card = All), not whatever tab happened to be open. Read synchronously, before the first await.
-            const forcedTopic = DC.sendTopicOnce; DC.sendTopicOnce = undefined;
-            const noBot = !!DC.noBotOnce; DC.noBotOnce = false;   // 1.0.292: a card answer / hand-over / update send is for the main target, never a bot tab
-            // THE TAB IS THE ONE YOU SENT FROM (L 2026-11-21 "it follows me"): read it now, before the up-to-1.5 s enhance wait below -
-            // reading DC.topic after that await tagged the message with whatever tab he had switched to in the meantime.
-            const sendTab = DC.topic, sendTopic = (sendTab && sendTab !== FAV_TAB) ? sendTab : '';   // sendTab = raw (may be ★) for the tab-model lookups below
-            const ta = $('#dc-chat-in'); let raw = ta.value.trim();
-            const KIT = window.__dcKit;   // messenger kit: reply-to + attachments
-            if (KIT && KIT.uploading()) { $('#dc-chat-status').textContent = '📎 still uploading - one sec'; return; }
-            if (KIT && KIT.failed()) { $('#dc-chat-status').textContent = `⚠ ${KIT.failed()} attachment${KIT.failed() > 1 ? 's' : ''} didn't upload - tap ✕ on it, then re-attach (or send without it)`; return; }
-            if (!raw && KIT && KIT.hasAtt() && !DC.editKey) raw = KIT.attLabel();
-            if (!raw || !DC.base) return;
-            if (DC.remote) { $('#dc-chat-status').textContent = `view only - talk to ${DC.remote.name || 'them'} in 👥`; return; }
-            // 1.0.292 BOT TAB: typed in a tab that is set to the account's own bot -> it goes to the bot, whatever the picker says
-            const target = (!noBot && forcedTopic === undefined && !DC.mainSession && botTabOn(sendTab)) ? 'local' : (($('#dc-chat-target') && $('#dc-chat-target').value) || 'droplet');
-            const enhOn = !!($('#dc-chat-enhance') && $('#dc-chat-enhance').checked) && target !== 'command' && !raw.startsWith('/');   // a slash command is for the TUI - enhancing it into prose would destroy it
-            const voiceDraft = ta.dataset.hfVoice === '1' || !!(window.__dcVoiceDraft && window.__dcVoiceDraft());
-            // the last sentence rarely gets its rewrite before Send (L's test: "rtyping", "to to" went out raw) - hold the
-            // send up to 1.5 s for the tail's pass (was 3.5, it read as a missed tap - L 2026-10-30), then the local tidy: spaces, first capital, a final period (2026-09-25).
-            // Voice-to-text drafts (iOS dictation + hands-free Whisper) skip liveFlush so the 3b rewriter never mangles spoken text.
-            if (enhOn && !voiceDraft && window.__dcLiveFlush) { const st = $('#dc-chat-status'); if (st) st.textContent = '✨ finishing…'; try { await window.__dcLiveFlush(1500); } catch (_) {} raw = ta.value.trim() || ((KIT && KIT.hasAtt()) ? raw : ''); if (st && st.textContent === '✨ finishing…') st.textContent = ''; if (!raw) return; }
-            delete ta.dataset.hfVoice; if (voiceDraft && window.__dcLiveReset) window.__dcLiveReset();
-            if (enhOn && window.__dcTidy) { raw = window.__dcTidy(raw); ta.value = raw; }
-            if (target !== 'command' && !raw.startsWith('/')) { const dd = dedupeDictation(raw); if (dd.removed) { raw = dd.text; ta.value = raw; const stD = $('#dc-chat-status'); if (stD) stD.textContent = '✂ duplicate dictation removed'; } }
-            const wantPing = !!($('#dc-chat-ping') && $('#dc-chat-ping').checked);
-            const who = target === 'local' ? (DC.botWho || 'Bot') : target === 'droplet' ? (DC.instName || 'Droplet') : (CHAT_WHO[target] || 'Droplet');
-            // ⌘ Command (2026-09-16, pick D): every run needs a live YubiKey code; the daemon verifies it, one use per code
+        async function sendChatOnce(pkt = null) {
+            const ta = $('#dc-chat-in'), send = $('#dc-chat-send');
+            const forcedTopic = pkt ? pkt.forcedTopic : (() => { const v = DC.sendTopicOnce; DC.sendTopicOnce = undefined; return v; })();
+            const noBot = pkt ? pkt.noBot : (() => { const v = !!DC.noBotOnce; DC.noBotOnce = false; return v; })();
+            const sendTab = pkt ? pkt.sendTab : DC.topic;
+            const sendTopic = pkt ? pkt.sendTopic : ((sendTab && sendTab !== FAV_TAB) ? sendTab : '');
+            const KIT = window.__dcKit;
+            let raw = pkt ? pkt.raw : (ta ? ta.value.trim() : '');
+            if (!pkt) {
+                if (KIT && KIT.uploading()) { $('#dc-chat-status').textContent = '📎 still uploading - one sec'; return; }
+                if (KIT && KIT.failed()) { $('#dc-chat-status').textContent = `⚠ ${KIT.failed()} attachment${KIT.failed() > 1 ? 's' : ''} didn't upload - tap ✕ on it, then re-attach (or send without it)`; return; }
+                if (!raw && KIT && KIT.hasAtt() && !DC.editKey) raw = KIT.attLabel();
+                if (!raw || !DC.base) return;
+                if (DC.remote) { $('#dc-chat-status').textContent = `view only - talk to ${DC.remote.name || 'them'} in 👥`; return; }
+            }
+            const target = pkt ? pkt.target : ((!noBot && forcedTopic === undefined && !DC.mainSession && botTabOn(sendTab)) ? 'local' : (($('#dc-chat-target') && $('#dc-chat-target').value) || 'droplet'));
+            const enhOn = pkt ? pkt.enhOn : (!!($('#dc-chat-enhance') && $('#dc-chat-enhance').checked) && target !== 'command' && !raw.startsWith('/'));
+            const voiceDraft = pkt ? pkt.voiceDraft : (ta.dataset.hfVoice === '1' || !!(window.__dcVoiceDraft && window.__dcVoiceDraft()));
+            if (!pkt) {
+                if (enhOn && !voiceDraft && window.__dcLiveFlush) { const st = $('#dc-chat-status'); if (st) st.textContent = '✨ finishing…'; try { await window.__dcLiveFlush(1500); } catch (_) {} raw = ta.value.trim() || ((KIT && KIT.hasAtt()) ? raw : ''); if (st && st.textContent === '✨ finishing…') st.textContent = ''; if (!raw) return; }
+                delete ta.dataset.hfVoice; if (voiceDraft && window.__dcLiveReset) window.__dcLiveReset();
+                if (enhOn && window.__dcTidy) { raw = window.__dcTidy(raw); ta.value = raw; }
+                if (target !== 'command' && !raw.startsWith('/')) { const dd = dedupeDictation(raw); if (dd.removed) { raw = dd.text; ta.value = raw; const stD = $('#dc-chat-status'); if (stD) stD.textContent = '✂ duplicate dictation removed'; } }
+            }
+            const wantPing = pkt ? pkt.wantPing : !!($('#dc-chat-ping') && $('#dc-chat-ping').checked);
+            const who = pkt ? pkt.who : (target === 'local' ? (DC.botWho || 'Bot') : target === 'droplet' ? (DC.instName || 'Droplet') : (CHAT_WHO[target] || 'Droplet'));
             let ykCode = '';
-            if (target === 'command' && DC.kdaemon && !(DC.lastMeta || {}).allowCommands) { $('#dc-chat-status').textContent = '⌘ commands are off on this daemon'; return; }
-            if (target === 'command') {
-                ykCode = String(window.prompt('Key code to run this on se (the authenticator entry "Droplet", 6 digits):') || '').replace(/[^0-9]/g, '');   // "Key", not the brand (L, 2026-09-25)
+            if (!pkt && target === 'command' && DC.kdaemon && !(DC.lastMeta || {}).allowCommands) { $('#dc-chat-status').textContent = '⌘ commands are off on this daemon'; return; }
+            if (!pkt && target === 'command') {
+                ykCode = String(window.prompt('Key code to run this on se (the authenticator entry "Droplet", 6 digits):') || '').replace(/[^0-9]/g, '');
                 if (ykCode.length !== 6) { $('#dc-chat-status').textContent = '⌘ cancelled - no Key code, nothing was sent'; return; }
             }
-            // disabled only while enhancing + queueing; once the bubble is "…thinking" you can send the next one.
-            // Each send owns its own pending bubble + job, so concurrent replies never overwrite each other.
-            const send = $('#dc-chat-send'); send.disabled = true;
-            // CLEAR AT ONCE (2026-09-26, L: "the queued up messages made me click the same message multiple times"): the box used to
-            // empty only AFTER Firebase confirmed the turn - on a weak phone signal that is seconds, the text sat there looking unsent,
-            // and each extra tap sent another copy (3 at 23:03, 1.2 s apart). Now it empties the moment Send is taken; the text comes
-            // back only if the send really failed AND could not be queued. (An edit keeps its own clear below.)
-            if (!DC.editKey) { ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true })); const st0 = $('#dc-chat-status'); if (st0 && !st0.textContent) st0.textContent = 'sending…'; }
+            if (!pkt && send) send.disabled = true;
+            if (!pkt && !DC.editKey && ta) { ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true })); const st0 = $('#dc-chat-status'); if (st0 && !st0.textContent) st0.textContent = 'sending…'; }
             const turns = `${DC.base}/chat/turns`;
             try {
                 const editKey = DC.editKey || ''; const editTurn = editKey ? (DC.chatTurns || {})[editKey] : null;
@@ -7727,13 +7786,16 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 // Checked BEFORE anything is taken or written: no crypto = nothing sent, words back in the box, never into the outbox.
                 const encOn = target === 'command' ? chatEncOn() : tabEncOn(tpc.topic), encMode = encModeNow(tpc.topic);   // enc-all: ⌘ sealed only under the account switch (the daemon opens job.command)
                 const encF = async txt => encOn ? await encFields(tpc.topic, txt, encMode) : { text: txt, enc: null, encKey: null };
-                if (encOn) { try { await encF('.'); } catch (e) { $('#dc-chat-status').textContent = '⚠ ' + (e.message || e) + ' - nothing was sent'; if (!ta.value) ta.value = raw; send.disabled = false; return; } }
-                const kx = (!editTurn && KIT) ? KIT.take() : { turn: {}, pre: '', post: '' };
+                if (encOn) { try { await encF('.'); } catch (e) {
+                    if (pkt && !pkt.fromOutbox && ta && ta.value) { try { outboxAdd(raw, forcedTopic !== undefined ? (forcedTopic || '') : sendTopic); } catch (_) {} }
+                    else if (ta && !ta.value) ta.value = raw;
+                    $('#dc-chat-status').textContent = '⚠ ' + (e.message || e) + ' - nothing was sent';
+                    if (!pkt && send) send.disabled = false;
+                    return;
+                } }
+                const kx = pkt ? (pkt.kx || { turn: {}, pre: '', post: '' }) : ((!editTurn && KIT) ? KIT.take() : { turn: {}, pre: '', post: '' });
                 if (encOn && kx.turn && kx.turn.replyTo) kx.turn.replyTo = { ...kx.turn.replyTo, text: '🔒 message' };   // the quoted words ride inside the sealed prompt only
-                // SEND = GO TO LATEST (1.0.210, L: "when you type it, should bring you to the latest showing unless doing a reply"):
-                // a new message (not an edit, not a reply) retires any landing still in flight and snaps to the newest end now,
-                // before the write - the render that follows snaps again when the turn lands.
-                if (!editTurn && !(kx.turn && kx.turn.replyTo) && !DC.remote) { const lg = $('#dc-chat-log'); if (lg) { DC.jumpGen = (DC.jumpGen || 0) + 1; hideUnreadPill(); snapChatEnd(lg, newestFirst()); } }
+                if (!pkt && !editTurn && !(kx.turn && kx.turn.replyTo) && !DC.remote) { const lg = $('#dc-chat-log'); if (lg) { DC.jumpGen = (DC.jumpGen || 0) + 1; hideUnreadPill(); snapChatEnd(lg, newestFirst()); } }
                 const lref = editTurn ? ref(database, `${turns}/${editKey}`) : push(ref(database, turns));
                 if (editTurn) await update(lref, { ...(await encF(raw)), edited: true, editedAt: Date.now(), enhanced: null, enhNote: null, better: null });
                 else await set(lref, { s: 'L', ...(await encF(raw)), ts: Date.now(), target, ...tpc, ...kx.turn });
@@ -7811,7 +7873,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 const job = target === 'command'
                     ? { kind: 'command', command: raw, ...(encOn ? { command: (await encF(raw)).text, enc: ENC.MARK, encKey: encMode } : {}), code: ykCode, chat: true, status: 'queued', createdAt: Date.now(), ping: wantPing }
                     : { kind: 'prompt', target: jobTarget, rough: raw, enhanced: prompt, ...(encOn ? { rough: (await encF(raw)).text, enhanced: (await encF(prompt)).text, enc: ENC.MARK, encKey: encMode } : {}), chat: true, status: 'queued', createdAt: Date.now(), ping: wantPing,
-                        enhance: !!(enhOn && kdMember() && !encOn), lturn: lref.key, ...tpc, ...(jobTarget === 'droplet' && (tpc.topic || DC.defaultModel) && !DC.mainSession && jobTabModel(tpc.topic) ? { tabModel: jobTabModel(tpc.topic) } : {}), ...(editTurn ? { edited: true } : {}), ...(DC.hfSendOnce && !editTurn ? { handsfree: true } : {}) };   // kdaemon: enhance server-side + which turn to annotate
+                        enhance: !!(enhOn && kdMember() && !encOn), lturn: lref.key, ...tpc, ...(jobTarget === 'droplet' && (tpc.topic || DC.defaultModel) && !DC.mainSession && jobTabModel(tpc.topic) ? { tabModel: jobTabModel(tpc.topic) } : {}), ...(editTurn ? { edited: true } : {}), ...((pkt ? pkt.hfSendOnce : DC.hfSendOnce) && !editTurn ? { handsfree: true } : {}) };   // kdaemon: enhance server-side + which turn to annotate
                 await set(jref, job);
                 try { await update(lref, { jobId: jref.key }); } catch (_) {}   // lets a later delete blank the job text as well
                 DC.lastJob = jref.key;
@@ -7820,21 +7882,17 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 // only the one-off notes: a retag note, errors, ✓ done, the enhance log.
                 DC._lastSendOk = true;
                 $('#dc-chat-status').textContent = note || '';
-                send.disabled = false;
-                ta.focus();   // keep the keyboard up on the phone after tapping ▲
+                if (!pkt && send) send.disabled = false;
+                if (!pkt && ta) ta.focus();   // keep the keyboard up on the phone after tapping ▲
             } catch (e) {
-                // OUTBOX (2026-09-19, rewritten same night): queue on a REAL failure, never on
-                // navigator.onLine. That flag lies - it is true for any interface, false in cases
-                // where the network is fine - and a pre-check on it silently swallowed a message
-                // with no bubble and no thinking light. A send that actually threw is proof.
                 DC._lastSendOk = false;
                 let queued = false;
-                if (!outboxBusy) { try { outboxAdd(raw, forcedTopic !== undefined ? (forcedTopic || '') : sendTopic); queued = true; } catch (_) {} } else { queued = true; }
+                if ((pkt && !pkt.fromOutbox) || !outboxBusy) { try { outboxAdd(raw, forcedTopic !== undefined ? (forcedTopic || '') : sendTopic); queued = true; } catch (_) {} } else { queued = true; }
                 $('#dc-chat-status').textContent = queued
                     ? '⏸ no signal - queued, it sends when you are back (' + outboxRead().length + ' waiting)'
                     : '⚠ send failed: ' + (e.message || e);
-                if (!queued && !ta.value) ta.value = raw;   // not sent and not queued: give the words back
-                send.disabled = false;
+                if (!queued && !pkt && ta && !ta.value) ta.value = raw;   // not sent and not queued: give the words back
+                if (!pkt && send) send.disabled = false;
             }
         }
 
