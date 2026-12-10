@@ -4,7 +4,7 @@
 <head>
   <title>Contact Information Management</title>
   <meta charset="UTF-8" />
-  <meta name="version" content="1.0.2">
+  <meta name="version" content="1.0.3">
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="stylesheet" href="../assets/css/online.css" />
   <script>(function () { var t = localStorage.getItem("ss-theme"); if (t === "light") document.documentElement.classList.add("light"); }());</script>
@@ -353,6 +353,10 @@
           <div class="contact-subtle">Addresses on record</div>
           <div id="contact-address-list" class="field-list"></div>
         </div>
+        <div>
+          <div class="contact-subtle">Contacts on jobs</div>
+          <div id="contact-people-list" class="field-list"></div>
+        </div>
       </div>
       <div class="contact-subtle">Update all records for this contact:</div>
       <label>Phone<input type="tel" id="contact-phone" placeholder="Phone" /></label>
@@ -543,6 +547,17 @@
       ...new Set(values.map((v) => String(v || "").trim()).filter(Boolean)),
     ];
 
+    function taskContactList(task) {
+      const c = task && task.contacts;
+      const arr = Array.isArray(c) ? c : (c && typeof c === "object" ? Object.values(c) : []);
+      return arr.filter((x) => x && typeof x === "object").map((x) => ({
+        name: String(x.name || "").trim(),
+        role: String(x.role || "").trim(),
+        phone: String(x.phone || "").trim(),
+        email: String(x.email || "").trim(),
+      }));
+    }
+
     function aggregate(tasks) {
       const map = {};
       for (const taskId in tasks) {
@@ -554,26 +569,32 @@
       const rows = [];
       for (const name in map) {
         const cts = map[name];
-        const phones = uniqueValues(cts.map((c) => c.task.customerPhone));
-        const emails = uniqueValues(cts.map((c) => c.task.customerEmail));
+        const allC = cts.flatMap((c) => taskContactList(c.task));
+        const phones = uniqueValues(cts.flatMap((c) => [c.task.customerPhone, ...taskContactList(c.task).map((x) => x.phone)]));
+        const emails = uniqueValues(cts.flatMap((c) => [c.task.customerEmail, ...taskContactList(c.task).map((x) => x.email)]));
         const addresses = uniqueValues(cts.map((c) => c.task.customerAddress));
+        const people = uniqueValues(allC.map((x) => {
+          const who = [x.name, x.role ? `(${x.role})` : ""].filter(Boolean).join(" ");
+          const info = [x.phone, x.email].filter(Boolean).join(" · ");
+          return [who, info].filter(Boolean).join(" — ");
+        }));
         const company = cts.map((c) => c.task.company).find(Boolean) || "";
         const last = cts
           .map((c) => new Date(c.task.endTime || c.task.startTime || 0).getTime())
           .reduce((a, b) => Math.max(a, b), 0);
         const projectCount = cts.filter((c) => c.task.project || c.task.startTime).length;
         rows.push({
-          name, tasks: cts, phones, emails, addresses, company,
+          name, tasks: cts, phones, emails, addresses, people, company,
           projectCount, last, taskId: cts[0].taskId,
           incomplete: !phones.length || !addresses.length,
-          search: [name, emails.join(" "), phones.join(" "), company].join(" ").toLowerCase(),
+          search: [name, emails.join(" "), phones.join(" "), people.join(" "), company].join(" ").toLowerCase(),
         });
       }
       return rows;
     }
 
-    // People = each task's contacts[] {name, role, phone, email}, deduped by normalized name
-    // (a nameless entry folds into the person with the same phone digits). Same tasks read, no extra fetch.
+    // People = each task's contacts[] {name, role, phone, email} + any un-listed customerPhone/customerEmail,
+    // deduped by normalized name (a nameless entry folds into the person with the same phone digits).
     const normName = (n) => String(n || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     const digits = (p) => String(p || "").replace(/\D/g, "");
     const telHref = (p) => { const v = String(p || "").trim(); return "tel:" + (v.startsWith("+") ? "+" : "") + digits(v); };
@@ -583,14 +604,16 @@
       const loose = [];
       for (const taskId in tasks) {
         const task = tasks[taskId] || {};
-        const c = task.contacts;
-        const list = Array.isArray(c) ? c : (c && typeof c === "object" ? Object.values(c) : []);
+        const list = taskContactList(task);
+        const lp = String(task.customerPhone || "").trim(), le = String(task.customerEmail || "").trim();
+        const lpd = digits(lp), lel = le.toLowerCase();
+        const missP = lp && !(lpd && list.some((x) => digits(x.phone) === lpd)) ? lp : "";
+        const missE = le && !(lel && list.some((x) => x.email.toLowerCase() === lel)) ? le : "";
+        if (missP || missE) list.push({ name: String(task.customerName || "Site").trim(), role: "Site", phone: missP, email: missE });
         list.forEach((x) => {
-          if (!x || typeof x !== "object") return;
-          const name = String(x.name || "").trim();
-          const entry = { name, role: String(x.role || "").trim(), phone: String(x.phone || "").trim(), email: String(x.email || "").trim(), taskId, task };
-          if (!normName(name)) { if (digits(entry.phone) || entry.email) loose.push(entry); return; }
-          const k = normName(name);
+          const entry = { name: x.name, role: x.role, phone: x.phone, email: x.email, taskId, task };
+          if (!normName(x.name)) { if (digits(entry.phone) || entry.email) loose.push(entry); return; }
+          const k = normName(x.name);
           if (!map.has(k)) map.set(k, []);
           map.get(k).push(entry);
           if (digits(entry.phone)) byPhone.set(digits(entry.phone), k);
@@ -694,7 +717,7 @@
         card.className = "project-card";
         const h4 = document.createElement("h4");
         const a = document.createElement("a");
-        a.href = `onlinejob.html?task=${encodeURIComponent(taskId)}`;
+        a.href = `onlinejob.html?base=${encodeURIComponent(DATABASE_BASE_PATH)}&task=${encodeURIComponent(taskId)}`;
         a.textContent = [task.customerName, task.project].filter(Boolean).join(" - ") || "Untitled job";
         h4.appendChild(a);
         card.appendChild(h4);
@@ -819,6 +842,7 @@
       renderChips(document.getElementById("contact-phone-list"), r.phones);
       renderChips(document.getElementById("contact-email-list"), r.emails);
       renderChips(document.getElementById("contact-address-list"), r.addresses);
+      renderChips(document.getElementById("contact-people-list"), r.people || []);
 
       const meta = [];
       if (r.company) meta.push(r.company);
