@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.473"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.474"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -6298,36 +6298,61 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 const parts = ['⏳ ' + fmtEl(Date.now() - since) + (j.startedAt ? '' : ' queued'), prog, heard, mine, ...(el === lastEl ? [tok, fb, back] : []), j.ping ? pingVia : ''].filter(Boolean);
                 const open = !!(DC.waitOpen && DC.waitOpen[el.dataset.k]);   // tap a thinking bubble = full status + timing (L 2026-12-03)
                 el.classList.toggle('open', open);
-                el.title = open ? 'tap to close' : 'tap for details';
+                el.title = open ? 'thinking details' : 'tap for details';
                 el.textContent = open ? waitDetail(t, j, since, [heard, ...(el === lastEl ? [tok, fb, back] : []), j.ping ? pingVia : '']) : parts.join(' · ');
             });
         }
-        // TAP A THINKING BUBBLE (L 2026-12-03: "if I click on it ... give me even more information as to what's going on in the
-        // background ... makes it a little larger with text"). Console half only: everything the page already knows about
-        // the job, one fact per line and uncut (the closed line cuts the daemon's status at 90 characters). The step list
-        // (which tools ran) needs the daemon and comes later. Open/closed is remembered per bubble for this page only.
+        // TAP A THINKING BUBBLE (L 2026-12-03, updated 2026-12-09): expanded view shows plain-English steps,
+        // "From previous talks" clue matches, "Meanwhile" context, and hover-note explanations on stats.
         DC.waitOpen = DC.waitOpen || {};
+        const WAIT_STEP_NAMES = { Read: 'Reading', Edit: 'Editing', Write: 'Writing', Bash: 'Running', Grep: 'Searching', Glob: 'Finding', WebSearch: 'Searching web', WebFetch: 'Fetching page', Agent: 'Subagent', Task: 'Subagent', Skill: 'Using skill' };
+        function waitOpenJson(v, mode) {
+            if (!v) return null;
+            if (typeof v === 'object') return v;
+            const raw = encIsBlob(v) ? encPeek(v, mode || 'uid') : v;
+            if (raw === null || raw === undefined) return null;
+            if (typeof raw === 'object') return raw;
+            try { return JSON.parse(String(raw)); } catch (_) { return null; }
+        }
         function waitDetail(t, j, since, extra) {
-            const now = Date.now(), at = ms => new Date(ms).toLocaleTimeString();
+            const now = Date.now(), at = ms => new Date(ms).toLocaleTimeString(), mode = j.encKey || 'uid';
             const state = j.status === 'running' || j.startedAt ? 'working' : j.status === 'queued' || !j.status ? 'waiting in the queue' : String(j.status);
+            const prog = j.progress ? String(j.progress).replace(/^⏳\s*/, '') : '';
             const L = ['\u23f3 ' + fmtEl(now - since) + ' - ' + state];
-            L.push('status: ' + (j.progress ? String(j.progress) : j.startedAt ? 'no status from the daemon yet' : 'not started yet'));
-            if (typeof j.progressAt === 'number') L.push('last status update: ' + fmtEl(now - j.progressAt) + ' ago (' + at(j.progressAt) + ')');
-            if (t.ts) L.push('sent: ' + at(t.ts));
-            if (j.startedAt) L.push('started: ' + at(j.startedAt) + (t.ts && j.startedAt > t.ts ? ' (waited ' + fmtEl(j.startedAt - t.ts) + ' in the queue)' : ''));
-            if (typeof j.tokens === 'number') L.push('tokens this reply: ' + fmtTok(j.tokens));
-            // the steps the daemon read from the session's own record (Pi daemon 2026-12-03+): tools run, short notes, background runs
-            const st = Array.isArray(j.steps) ? j.steps : j.steps && typeof j.steps === 'object' ? Object.values(j.steps) : [];
-            if (st.length) {
-                const n = typeof j.stepsN === 'number' ? j.stepsN : st.length;
-                L.push('steps so far: ' + n + (j.bg ? ' (' + j.bg + ' running in the background)' : '') + (n > st.length ? ' - the newest ' + st.length + ':' : ':'));
-                st.forEach(x => { if (!x || typeof x !== 'object') return;
+            L.push('doing now: ' + (prog || (j.startedAt ? 'thinking / preparing next step' : 'waiting in queue')));
+            if (typeof j.progressAt === 'number') L.push('last update: ' + fmtEl(now - j.progressAt) + ' ago (' + at(j.progressAt) + ')');
+            if (t.ts) L.push('sent: ' + at(t.ts) + (j.startedAt && j.startedAt > t.ts ? ' (queued ' + fmtEl(j.startedAt - t.ts) + ' before starting)' : ''));
+            if (typeof j.tokens === 'number') L.push('tokens this reply: ' + fmtTok(j.tokens) + ' (output written so far on this turn)');
+            const btw = waitOpenJson(j.btw, mode);
+            if (btw && typeof btw === 'object') {
+                const talks = Array.isArray(btw.talks) ? btw.talks.filter(Boolean) : [];
+                if (talks.length) {
+                    L.push('\u{1F4AD} From previous talks:');
+                    talks.slice(0, 3).forEach(x => {
+                        if (typeof x === 'string') L.push('  \u2022 ' + x);
+                        else if (x && x.title) L.push('  \u2022 ' + x.title + (x.hook ? ' \u2014 ' + x.hook : ''));
+                    });
+                }
+                const nowList = Array.isArray(btw.now) ? btw.now.filter(Boolean) : [];
+                if (nowList.length) {
+                    L.push('\u{1F4CC} Meanwhile:');
+                    nowList.slice(0, 3).forEach(x => L.push('  \u2022 ' + String(x)));
+                }
+            }
+            const decSteps = j.stepsEnc ? waitOpenJson(j.stepsEnc, mode) : null;
+            const rawSteps = Array.isArray(decSteps) ? decSteps : Array.isArray(j.steps) ? j.steps : j.steps && typeof j.steps === 'object' ? Object.values(j.steps) : [];
+            if (rawSteps.length) {
+                const n = typeof j.stepsN === 'number' ? j.stepsN : rawSteps.length;
+                L.push('steps so far: ' + n + (j.bg ? ' (' + j.bg + ' running in the background)' : '') + (n > rawSteps.length ? ' - newest ' + rawSteps.length + ':' : ':'));
+                rawSteps.forEach(x => { if (!x || typeof x !== 'object') return;
                     const mark = x.s === 1 ? '\u2713' : x.s === 2 ? '\u2717' : x.s === 3 ? '\u21bb' : '\u2026';
-                    L.push('  ' + (x.t ? at(x.t) + ' ' : '') + mark + ' ' + (x.n === 'note' ? '"' + String(x.d || '') + '"' : String(x.n || 'step') + (x.d ? ' - ' + String(x.d) : ''))); });
-                L.push('  (\u2713 done  \u2026 running  \u21bb in the background  \u2717 failed)');
+                    const nm = WAIT_STEP_NAMES[x.n] || String(x.n || 'step');
+                    const body = x.n === 'note' ? '"' + String(x.d || '') + '"' : nm + (x.d ? ': ' + String(x.d) : '');
+                    const hint = x.h ? '  (' + String(x.h) + ')' : '';
+                    L.push('  ' + (x.t ? at(x.t) + ' ' : '') + mark + ' ' + body + hint); });
+                L.push('  (\u2713 done  \u2026 running  \u21bb background  \u2717 failed)');
             }
             (extra || []).filter(Boolean).forEach(x => L.push(String(x)));
-            L.push('(tap to close)');
             return L.join('\n');
         }
         if (!DC._waitTap && document.getElementById('dc-chat-log')) {
