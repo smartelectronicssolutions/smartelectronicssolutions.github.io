@@ -4,7 +4,7 @@
 <head>
   <script>(function(){try{if(localStorage.getItem("ss-theme")==="light")document.documentElement.classList.add("light");var c=localStorage.getItem("oc-colors");if(c==="burgundy"||c==="gray")document.documentElement.classList.add("c-"+c)}catch(e){}})();</script>  <!-- saved light/dark + colour set (1.6.0) before first paint (2026-10-01) -->
     <meta charset="UTF-8">
-    <meta name="version" content="1.6.28">
+    <meta name="version" content="1.6.29">
     <title>Live Chat</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <!-- 1.6.x PWA (like the console): Safari share -> Add to Home Screen opens full screen -->
@@ -975,6 +975,11 @@
                     <input type="checkbox" id="prs-nsfw">
                     <label for="prs-nsfw">Allow explicit content</label>
                 </div>
+                <!-- WAKE WORD (2026-12-10): same device setting as the console's (dc-hf-wake, apps/assets/js/wakeword.js). Applies at once, not on Save. -->
+                <div class="prs-section prs-check" title="ticked: hands-free only sends what you say after the assistant's name, and ignores everything else it hears. Stop / pause / mute / cancel still work on their own. This device only, shared with the console.">
+                    <input type="checkbox" id="prs-hf-wake">
+                    <label for="prs-hf-wake" id="prs-hf-wake-l">Hands-free wake word</label>
+                </div>
                 <button id="prs-save" class="btn-primary">Save</button>
                 <span id="prs-status"></span>
 
@@ -1030,6 +1035,7 @@
         // onIdTokenChanged is not re-exported by firebase-init.js; pull it from the same pinned SDK build.
         import { onIdTokenChanged } from "https://www.gstatic.com/firebasejs/9.15.0/firebase-auth.js";
         import { onUserReady } from '../assets/js/auth.js';
+        import { isWakeOn, setWakeOn, wakeFilter, cleanName } from '../assets/js/wakeword.js';   // one wake word for console + onlinechat (2026-12-10)
 
         const OLLAMA_URL = 'https://chat.luissolutions.us/chat';
         // LLM model is Firebase-configurable: {uid}/chat/bot/model, else public/chat/bot/model,
@@ -2460,7 +2466,20 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
                 : 'Which AI answers in this chat · saved with Save');
         }
 
+        // WAKE WORD checkbox (2026-12-10): device setting shared with the console; the label shows the bot's current name
+        const hfWakeBox = document.getElementById('prs-hf-wake');
+        function paintWakeBox() {
+            hfWakeBox.checked = isWakeOn();
+            document.getElementById('prs-hf-wake-l').textContent = 'Hands-free wake word “' + (cleanName(BOT_NAME) || 'Assistant') + '”';
+        }
+        hfWakeBox.addEventListener('change', () => {
+            setWakeOn(hfWakeBox.checked);
+            vStatus(hfWakeBox.checked ? '🔁 wake word on: start with “' + (cleanName(BOT_NAME) || 'Assistant') + ', …”' : '🔁 wake word off: hands-free sends everything it hears', false, 6000);
+        });
+        paintWakeBox();
+
         async function loadPersonaEditor() {
+            paintWakeBox();
             if (!currentUser) return;
             const uid = currentUser.uid;
             try {
@@ -2567,6 +2586,7 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
                 // apply live
                 BOT_BRAIN = brainPick;
                 if (name)  BOT_NAME       = name;
+                paintWakeBox();   // the wake word follows a rename at once
                 updateBarChip();
                 if (model) userSdModel    = model; else userSdModel    = null;
                 if (char)  userCharPrompt = char;  else userCharPrompt = null;
@@ -3231,6 +3251,7 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
                 const v = /^\d+$/.test(m[1]) ? +m[1] : NUMW[m[1]] || 0, u = m[2];
                 return Math.min(v * (/^sec/.test(u) ? 1000 : /^h/.test(u) ? 3600000 : 60000), 4 * 3600000);
             }
+            const HF_CMD = /^(stop|pause|hands free off|handsfree off|stop listening|turn off hands free|cancel|never mind|nevermind|scratch that)$/;
             function muteFor(ms) {
                 clearTimeout(HF.muteT); closeMic(); HF.muteUntil = Date.now() + ms; HF.lastReal = Math.max(HF.lastReal || 0, HF.muteUntil);
                 const until = new Date(HF.muteUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -3238,8 +3259,12 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
                 HF.muteT = setTimeout(() => { HF.muteUntil = 0; if (HF.on) listen(); }, ms);
             }
             function heard(text) {
+                if (noise(norm(text))) return listen();
+                // WAKE WORD (2026-12-10): the bot's current name (Persona name) is the wake word when the setting is on
+                const w = wakeFilter(text, cleanName(BOT_NAME) || 'Assistant', { isCmd: t => !!muteAsk(t) || HF_CMD.test(norm(t)), isNoise: t => noise(norm(t)) });
+                if (!w.ok) { show('listen', w.why === 'empty' ? 'yes? listening…' : 'say “' + (cleanName(BOT_NAME) || 'Assistant') + ', …” first'); return listen(); }
+                text = w.text;
                 const n = norm(text);
-                if (noise(n)) return listen();
                 const mms = muteAsk(text); if (mms) return muteFor(mms);
                 if (/^(stop|pause|hands free off|handsfree off|stop listening|turn off hands free)$/.test(n)) return stopAll('hands-free off');
                 if (/^(cancel|never mind|nevermind|scratch that)$/.test(n)) { show('listen', 'dropped'); return listen(); }
