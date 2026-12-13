@@ -1,0 +1,1276 @@
+<!doctype html>
+<!-- ftmt.html - Hosted FTMT fleet portal (/ftmt) for luissolutions.us + GitHub Pages.
+     Lists FTMT devices (FTMT Box at http://box, FTMT Handheld at http://handheld:8080, MacBook 13 at http://mbp13),
+     shows which are online, and lets signed-in L view live/cached device status, sites, camera logs, kit, manuals/firmware,
+     and camera live/snapshot relays through se's svc-ftmt-cams (/ftmt/api/). -->
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FTMT</title>
+  <link rel="stylesheet" href="apps/assets/css/online.css" />
+  <link rel="icon" href="favicon.ico" />
+  <script>
+    (function () {
+      const t = localStorage.getItem("ss-theme");
+      if (t === "light") document.documentElement.classList.add("light");
+    })();
+  </script>
+  <script type="module" src="apps/assets/js/auth.js"></script>
+  <style>
+    html, body { overflow-x: hidden; }
+    .app-shell { max-width: 980px; margin: auto; padding: 12px; min-width: 0; }
+    main { min-width: 0; }
+    .hidden { display: none !important; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 12px; margin: 0 0 12px; }
+    .card h2 { margin: 0 0 8px; font-size: 1.06rem; }
+    .card h3 { margin: 12px 0 6px; font-size: .95rem; color: var(--muted); }
+    .note { color: var(--muted); font-size: .88rem; margin: 6px 0; overflow-wrap: anywhere; }
+    .mono { font-family: ui-monospace, Consolas, monospace; font-size: .78rem; color: var(--muted); overflow-wrap: anywhere; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+    .row > * { min-width: 0; max-width: 100%; }
+    .row input, .row select { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface2, var(--surface)); color: var(--text); font-size: 16px; flex: 1 1 150px; }
+    .row button, .btn { padding: 8px 13px; font-size: .92rem; }
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+    .chip { border: 1px solid var(--border); background: transparent; color: var(--text); border-radius: 999px; padding: 6px 12px; font-size: .86rem; cursor: pointer; }
+    .chip.on { background: var(--accent); border-color: transparent; color: var(--on-primary); font-weight: 600; }
+    .chip:disabled { opacity: .5; cursor: default; }
+    .badge { display: inline-block; border-radius: 999px; padding: 2px 9px; font-size: .78rem; font-weight: 600; border: 1px solid var(--border); white-space: nowrap; }
+    .b-off { color: var(--muted); }
+    .b-wait { color: var(--warn); border-color: var(--warn); }
+    .b-ok { color: var(--ok); border-color: var(--ok); }
+    .b-bad { color: var(--danger); border-color: var(--danger); }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); margin-right: 6px; vertical-align: middle; flex: none; }
+    .dot.up { background: var(--ok); }
+    .dot.down { background: var(--danger); }
+    .bar-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+    .bar-top .grow { flex: 1 1 auto; min-width: 0; }
+    .fleet { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0 0 12px; }
+    @media (max-width: 760px) { .fleet { grid-template-columns: 1fr; } }
+    .dcard { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 11px; cursor: pointer; transition: border-color .15s, background .15s; min-width: 0; }
+    .dcard:hover { background: var(--hover); }
+    .dcard.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    .dcard.offline { opacity: .78; }
+    .dcard .dh { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; }
+    .dcard .dh b { flex: 1 1 auto; min-width: 0; font-size: .98rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dcard .dmeta { font-size: .82rem; color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; }
+    .dcard .dlinks { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; font-size: .8rem; }
+    .dcard .dlinks a { color: var(--accent); text-decoration: none; font-weight: 600; }
+    .tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 0 0 12px; position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 6px 0; }
+    @media (max-width: 560px) { .tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    .tabs button { min-width: 0; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 9px 6px; font-size: .88rem; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tabs button.on { background: var(--accent); border-color: transparent; color: var(--on-primary); font-weight: 600; }
+    .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(135px, 1fr)); gap: 6px; margin: 8px 0; }
+    .tile { border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; min-width: 0; background: var(--surface2, var(--surface)); }
+    .tile small { display: block; color: var(--muted); font-size: .74rem; }
+    .tile b { display: block; font-size: .9rem; overflow-wrap: anywhere; }
+    .tile.ok { border-color: var(--ok); }
+    .tile.warn { border-color: var(--warn); }
+    .tile.bad { border-color: var(--danger); }
+    .grid2 { display: grid; grid-template-columns: 1fr; gap: 0 12px; }
+    @media (min-width: 820px) { .grid2 { grid-template-columns: 1fr 1fr; align-items: start; } }
+    .item-row { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--border); flex-wrap: wrap; }
+    .item-row:first-child { border-top: 0; }
+    .item-row .who { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+    .item-row .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+    .thumb { width: 54px; height: 54px; border-radius: 8px; object-fit: cover; border: 1px solid var(--border); background: var(--surface2, var(--surface)); flex: none; display: flex; align-items: center; justify-content: center; }
+    .camgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 8px; margin-top: 8px; }
+    .camcard { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface2, var(--surface)); cursor: pointer; display: flex; flex-direction: column; }
+    .camcard img { width: 100%; aspect-ratio: 16/10; object-fit: cover; display: block; background: var(--bg); }
+    .camcard .ph { width: 100%; aspect-ratio: 16/10; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: .8rem; background: var(--bg); }
+    .camcard .cb { padding: 6px 8px; font-size: .78rem; line-height: 1.35; overflow-wrap: anywhere; }
+    .camcard .cb b { display: block; font-size: .82rem; }
+    .warnbox { border: 1px solid var(--warn); border-radius: 8px; padding: 8px 10px; font-size: .88rem; margin: 6px 0; }
+    .danger { background: var(--danger); color: var(--on-primary); border-color: var(--danger); }
+    .armed { background: var(--warn) !important; border-color: var(--warn) !important; color: var(--on-primary) !important; }
+    .poe-live { display: block; text-align: center; font-weight: 700; padding: 8px; border-radius: 8px; background: var(--danger); color: var(--on-primary); margin: 6px 0; }
+    pre.log { background: var(--surface2, var(--surface)); border: 1px solid var(--border); border-radius: 8px; padding: 8px; font-size: .75rem; max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; }
+    .viewer { position: relative; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; min-height: 140px; }
+    .viewer img { display: block; width: 100%; height: auto; }
+    .viewer .over { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 16px; color: var(--on-primary); background: var(--scrim); font-size: .95rem; }
+    #s-img { max-width: 100%; border-radius: 8px; display: block; }
+    .modal { position: fixed; inset: 0; background: var(--scrim); z-index: 60; display: flex; align-items: center; justify-content: center; padding: 14px; }
+    .modal-box { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; max-width: 760px; width: 100%; max-height: 92vh; overflow: auto; padding: 12px; }
+    .modal-box img { width: 100%; height: auto; border-radius: 8px; display: block; margin: 8px 0; }
+    .msg { font-size: .88rem; margin: 6px 0; overflow-wrap: anywhere; }
+    .msg.err { color: var(--danger); }
+    .msg.ok { color: var(--ok); }
+    .toast { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px); opacity: 0; pointer-events: none; background: var(--text); color: var(--bg); padding: 9px 14px; border-radius: 10px; font-size: .9rem; max-width: min(92vw, 520px); z-index: 80; transition: opacity .18s, transform .18s; box-shadow: var(--shadow); overflow-wrap: anywhere; }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+    .toast.ok { background: var(--ok); color: var(--on-primary); }
+    .toast.bad { background: var(--danger); color: var(--on-primary); }
+    details summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+    .kc summary { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .kc summary h2 { margin: 0; flex: 1 1 auto; font-size: 1rem; }
+    .stale { opacity: .68; }
+    button:disabled { opacity: .5; cursor: default; }
+  </style>
+</head>
+
+<body>
+  <header style="position:relative;">
+    <div class="logo-box"><a href="index.html"><img src="assets/img/android-chrome-192x192.png" alt="Smart Solutions"></a></div>
+    <h1>FTMT</h1>
+    <div class="auth-bar">
+      <span id="auth-label">Not signed in</span>
+      <button id="auth-btn">Sign In</button>
+    </div>
+    <button id="theme-toggle" title="Toggle theme">☀️</button>
+    <script>
+      (function () {
+        const btn = document.getElementById("theme-toggle");
+        const html = document.documentElement;
+        btn.textContent = html.classList.contains("light") ? "🌙" : "☀️";
+        btn.addEventListener("click", function () {
+          const next = html.classList.contains("light") ? "dark" : "light";
+          html.classList.toggle("light", next === "light");
+          localStorage.setItem("ss-theme", next);
+          btn.textContent = next === "light" ? "🌙" : "☀️";
+        });
+      })();
+    </script>
+    <div id="login-inline">
+      <h3>Sign In</h3>
+      <input type="email" id="email-in" placeholder="Email" />
+      <input type="password" id="pass-in" placeholder="Password" />
+      <button id="do-login">Sign In</button>
+      <p id="auth-err"></p>
+    </div>
+  </header>
+
+  <main>
+    <div class="app-shell">
+      <section id="gate-card" class="card">
+        <p id="gate-msg" class="note">Sign in to see which FTMT devices are online and view their data.</p>
+      </section>
+
+      <div id="app" class="hidden">
+        <div class="bar-top">
+          <span id="fleet-summary" class="badge b-off grow">Checking devices…</span>
+          <button id="ref-all" title="Refresh fleet and active view">Refresh</button>
+        </div>
+        <p id="relay-err" class="warnbox hidden"></p>
+
+        <div id="fleet" class="fleet"></div>
+
+        <nav class="tabs" id="tabs" aria-label="FTMT sections">
+          <button data-t="dev" class="on">Device</button>
+          <button data-t="sites">Sites &amp; Cams</button>
+          <button data-t="kit">Kit</button>
+          <button data-t="lib">Library</button>
+          <button data-t="live">Live / Route</button>
+        </nav>
+
+        <!-- TAB: Device overview & controls -->
+        <div id="tab-dev" class="tab">
+          <div id="dev-detail"></div>
+        </div>
+
+        <!-- TAB: Sites, Map, Identified & Cam Log -->
+        <div id="tab-sites" class="tab hidden">
+          <section class="card">
+            <div class="row" style="margin-top:0">
+              <strong id="sites-dev-lbl" style="flex:1 1 auto">Sites &amp; Cameras</strong>
+              <div class="chips" id="sites-sub" style="margin:0">
+                <button class="chip on" data-s="map">Saved sites</button>
+                <button class="chip" data-s="camlog">Cam log</button>
+                <button class="chip" data-s="conn">Last scan</button>
+              </div>
+              <button id="sites-ref">Refresh</button>
+            </div>
+            <p id="sites-msg" class="note"></p>
+          </section>
+          <div id="sites-body"></div>
+        </div>
+
+        <!-- TAB: Kit -->
+        <div id="tab-kit" class="tab hidden">
+          <section class="card">
+            <div class="row" style="margin-top:0">
+              <strong id="kit-title" style="flex:1 1 auto">Kit</strong>
+              <span id="kit-badge" class="badge b-off">…</span>
+              <button id="kit-ref">Refresh</button>
+            </div>
+            <div class="tiles" id="kit-tiles"></div>
+            <div class="row">
+              <input id="kit-q" type="search" placeholder="Search kit items (name, part, description)" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="chips">
+              <button class="chip" id="kit-low">Low only</button>
+              <button class="chip" id="kit-open">Open all</button>
+            </div>
+            <p id="kit-note" class="note"></p>
+          </section>
+          <div id="kit-list"></div>
+          <section class="card hidden" id="kit-log-card">
+            <h2>Recent scans</h2>
+            <div id="kit-log"></div>
+          </section>
+        </div>
+
+        <!-- TAB: Library -->
+        <div id="tab-lib" class="tab hidden">
+          <section class="card">
+            <div class="row" style="margin-top:0">
+              <strong id="lib-title" style="flex:1 1 auto">Library</strong>
+              <span id="lib-badge" class="badge b-off">…</span>
+              <button id="lib-ref">Refresh</button>
+            </div>
+            <p id="lib-note" class="note"></p>
+            <div class="row">
+              <input id="lib-q" type="search" placeholder="Search manuals + firmware (maker, model, version)" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="chips" id="lib-kinds">
+              <button class="chip on" data-k="all">All</button>
+              <button class="chip" data-k="man">Manuals</button>
+              <button class="chip" data-k="fw">Firmware</button>
+              <button class="chip" data-k="hh">On Handheld</button>
+            </div>
+          </section>
+          <div id="lib-list"></div>
+        </div>
+
+        <!-- TAB: Live / Route (Cameras relay via se) -->
+        <div id="tab-live" class="tab hidden">
+          <section class="card">
+            <h2>Camera Tunnel &amp; Live View</h2>
+            <div id="live-boxes" class="chips"></div>
+            <div class="row">
+              <span id="live-dot" class="dot"></span>
+              <strong id="live-bname">FTMT Box</strong>
+              <span id="live-bstat" class="note" style="flex:1 1 auto;margin:0"></span>
+              <button id="live-ident">Identify</button>
+            </div>
+            <div id="live-route-box">
+              <div class="row">
+                <span class="note" style="margin:0">Subnet route:</span>
+                <span id="live-rbadge" class="badge b-off">off</span>
+                <span id="live-rinfo" class="note" style="flex:1 1 auto;margin:0"></span>
+              </div>
+              <p id="live-rhelp" class="note"></p>
+              <div id="live-subs" class="chips"></div>
+              <div class="row">
+                <input id="live-cidr" placeholder="Site subnet e.g. 192.168.10.0/24" autocomplete="off" spellcheck="false" />
+                <button id="live-ron">Route on</button>
+                <button id="live-roff">Route off</button>
+                <button id="live-kill" class="danger">Kill eth0</button>
+              </div>
+              <p id="live-bmsg" class="msg"></p>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="row" style="margin-top:0">
+              <h2 style="margin:0;flex:1 1 auto">Cameras on wire</h2>
+              <button id="c-disc">Find cameras</button>
+            </div>
+            <p id="c-dmsg" class="note"></p>
+            <details>
+              <summary>Camera login (held in this page only)</summary>
+              <div class="row">
+                <input id="c-user" placeholder="Camera user" autocomplete="off" autocapitalize="off" spellcheck="false" />
+                <input id="c-pass" type="password" placeholder="Camera password" autocomplete="off" />
+              </div>
+            </details>
+            <div id="cams"><p class="note">Route a subnet (or select Home LAN) and tap Find cameras.</p></div>
+            <details style="margin-top:8px">
+              <summary>Add camera by IP</summary>
+              <div class="row">
+                <input id="a-ip" placeholder="IP address" inputmode="decimal" autocomplete="off" />
+                <select id="a-maker"></select>
+                <button id="a-add">Add</button>
+              </div>
+            </details>
+            <div id="relays" class="note"></div>
+          </section>
+
+          <section class="card hidden" id="view-card">
+            <h2 id="v-title">Live</h2>
+            <div class="viewer"><img id="v-img" alt="live view" /><div id="v-over" class="over">Tap Live</div></div>
+            <div class="row">
+              <select id="v-q" title="Stream">
+                <option value="low">Low (substream, saves data)</option>
+                <option value="main">Main (full)</option>
+              </select>
+              <input id="v-path" placeholder="RTSP path" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="row">
+              <button id="v-live">Live</button>
+              <button id="v-stop">Stop</button>
+              <button id="v-snap">Snapshot</button>
+              <button id="v-web">Web page</button>
+              <button id="v-close">Close</button>
+            </div>
+            <p id="v-msg" class="msg"></p>
+          </section>
+
+          <section class="card hidden" id="snap-card">
+            <h2>Snapshot</h2>
+            <img id="s-img" alt="snapshot" />
+            <div class="row">
+              <select id="s-task" title="Job (Telaid)"><option value="">Pick a job…</option></select>
+            </div>
+            <div class="row">
+              <input id="s-label" placeholder="Label: Store Cam - aim" autocomplete="off" />
+              <input id="s-name" placeholder="file name" autocomplete="off" style="flex:0 1 150px" />
+            </div>
+            <div class="row">
+              <button id="s-save">Save to job</button>
+              <a id="s-dl" class="btn" download>Download</a>
+              <button id="s-close">Close</button>
+            </div>
+            <p id="s-msg" class="msg"></p>
+          </section>
+        </div>
+
+        <div id="toast" class="toast" role="status" aria-live="polite"></div>
+      </div>
+    </div>
+  </main>
+
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="row" style="margin-top:0">
+        <strong id="m-title" style="flex:1 1 auto">Snapshot</strong>
+        <a id="m-open" class="btn" target="_blank" rel="noopener">Open full</a>
+        <button id="m-close">Close</button>
+      </div>
+      <img id="m-img" alt="device snapshot" />
+      <p id="m-meta" class="note"></p>
+    </div>
+  </div>
+
+  <script type="module">
+    import { auth, database, storage, ref, get, query, limitToLast, storageRef, uploadBytes, onAuthStateChanged } from "./assets/js/firebase-init.js";
+    import { resizeImg, stampImg } from "./apps/assets/js/imgupload.js";
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const API = (/luissolutions\.us$|^192\.168\.|^localhost$|^127\./.test(location.hostname) ? location.origin : "https://luissolutions.us") + "/ftmt/api";
+    const TELAID = "SDN0vKPQ1qfN5vxkvhR3auVhDYq1";
+    const MAKERS = ["axis", "hanwha", "hikvision", "dahua", "bosch", "uniview", "openeye", "other"];
+    const ICON = { camera: "📷", nvr: "🗄️", switch: "🔀", ap: "📶", router: "🌐", controller: "🔐", encoder: "🎞️", audio: "🔊", other: "📦" };
+    const ST = {
+      off: ["b-off", "off", "Nothing from the site is routed."],
+      advertised: ["b-wait", "awaiting approval", "Approve once in Tailscale Admin (Machines > box > Edit route settings)."],
+      "approved-se-pending": ["b-wait", "approved", "Approved - se is picking up the route."],
+      "approved-no-accept": ["b-bad", "se not accepting", "Approved, but se Tailscale is not accepting routes."],
+      active: ["b-ok", "active", "se reaches the site subnet."],
+      broken: ["b-bad", "broken", "Route state incomplete - Route off, then route again."],
+      stray: ["b-bad", "stray", "Advertised without a route - Route off clears it."],
+      home: ["b-ok", "home LAN", "se's own LAN - no route needed."],
+      unknown: ["b-bad", "unknown", "Device not answering."]
+    };
+
+    let FLEET = [];
+    let curDev = localStorage.getItem("ftmt-dev") || "box";
+    let curTab = localStorage.getItem("ftmt-tab") || "dev";
+    let curSub = "map";
+    let MKEY = { k: "", exp: 0 };
+    let DATA = {};       // cache per `${dev}:${what}`
+    let KIT_LOW = false, KIT_OPEN = false;
+    let LIB_KIND = "all";
+    let MAP_SITE = "";
+    let CAMLOG_SITE = "";
+    let ARM = { key: "", until: 0 };
+
+    // Live / cameras state
+    let BOXES = [], RTSP = {}, IDLE_S = 600, liveBox = localStorage.getItem("ftmt-live-box") || "box", LSTATE = null;
+    let CAMS = [], VIEW = null, lastKeep = 0, liveOn = false, snapBlob = null, snapUrl = "", TASKS = [];
+    let cred = { user: "", pass: "" };
+
+    function toast(text, kind) {
+      const t = $("toast");
+      t.textContent = text;
+      t.className = "toast show" + (kind ? " " + kind : "");
+      clearTimeout(t._tm);
+      t._tm = setTimeout(() => { t.className = "toast"; }, 3200);
+    }
+
+    function fmtUp(s) {
+      if (s == null || isNaN(s)) return "-";
+      s = Math.max(0, Math.round(s));
+      const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+      return d ? `${d}d ${h}h` : (h ? `${h}h ${m}m` : `${m}m`);
+    }
+    function fmtBytes(n) {
+      if (!n && n !== 0) return "-";
+      if (n < 1024) return n + " B";
+      if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+      if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB";
+      return (n / 1073741824).toFixed(2) + " GB";
+    }
+    function fmtAgo(ts) {
+      if (!ts) return "-";
+      const sec = Math.max(0, Math.round(Date.now() / 1000 - ts));
+      if (sec < 60) return `${sec}s ago`;
+      if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
+      if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
+      return `${Math.floor(sec / 86400)}d ago`;
+    }
+    function fmtLastSeen(iso) {
+      if (!iso) return "";
+      const t = Date.parse(iso);
+      return isNaN(t) ? iso : fmtAgo(t / 1000);
+    }
+
+    async function api(path, body) {
+      const tok = await auth.currentUser.getIdToken();
+      const r = await fetch(API + path, body === undefined ? { headers: { Authorization: "Bearer " + tok } } :
+        { method: "POST", headers: { Authorization: "Bearer " + tok, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const ct = r.headers.get("content-type") || "";
+      if (ct.startsWith("image/")) { if (!r.ok) throw new Error("HTTP " + r.status); return r.blob(); }
+      const j = await r.json().catch(() => ({ error: "HTTP " + r.status }));
+      if (!r.ok && !("ok" in j)) throw new Error(j.error || ("HTTP " + r.status));
+      return j;
+    }
+
+    async function ensureMediaKey() {
+      if (MKEY.k && MKEY.exp > Date.now() / 1000 + 120) return MKEY.k;
+      const r = await api("/media", {});
+      MKEY = r;
+      return MKEY.k;
+    }
+
+    function devFileUrl(devId, relPath) {
+      const p = String(relPath || "").replace(/^\/?f\//, "").split("?")[0];
+      return `${API}/dev/file?id=${encodeURIComponent(devId)}&p=${encodeURIComponent(p)}&k=${encodeURIComponent(MKEY.k)}`;
+    }
+
+    function armed(key, btn, label) {
+      const now = Date.now();
+      if (ARM.key === key && ARM.until > now) { ARM = { key: "", until: 0 }; return true; }
+      ARM = { key, until: now + 4500 };
+      btn.classList.add("armed");
+      const orig = btn.textContent;
+      btn.textContent = label || "Tap again";
+      setTimeout(() => {
+        if (ARM.key !== key || Date.now() >= ARM.until) {
+          btn.classList.remove("armed");
+          btn.textContent = orig;
+        }
+      }, 4600);
+      return false;
+    }
+
+    // ---------------- Fleet cards
+    function activeDevObj() {
+      return FLEET.find(d => d.id === curDev) || FLEET[0] || null;
+    }
+
+    function paintFleet() {
+      const onCount = FLEET.filter(d => d.online).length;
+      const sum = $("fleet-summary");
+      sum.textContent = FLEET.length ? `${onCount} of ${FLEET.length} devices online` : "No devices loaded";
+      sum.className = "badge " + (onCount > 0 ? "b-ok" : "b-wait") + " grow";
+
+      $("fleet").innerHTML = FLEET.map(d => {
+        const eff = d.online ? d : (d.last || d);
+        const sel = d.id === curDev;
+        const p = d.peer || {};
+        const routeState = p.direct ? "direct" : (p.relay ? `relay:${p.relay}` : "");
+        const lines = [];
+        if (d.online) {
+          if (d.kind === "handheld") {
+            lines.push(`Battery ${esc(d.battery?.level ?? "?")}% · ${esc(d.temps?.[0] || "")}`);
+            const eth = d.eth0 || {};
+            lines.push(`Wire: ${eth.carrier === "1" ? "link up" : "no link"}${d.poe ? " · PoE ON" : ""}`);
+          } else {
+            lines.push(`Mode: ${esc(d.mode || "-")}${d.killed ? " · KILLED" : ""}${d.temp_c != null ? ` · ${d.temp_c}°C` : ""}`);
+            const eth = d.eth0 || {};
+            lines.push(`${esc(eth.name || "eth0")}: ${eth.carrier ? "link up" : "no link"}${eth.ips?.length ? ` (${esc(eth.ips[0])})` : ""}`);
+          }
+          if (d.wifi?.ssid) lines.push(`Wi-Fi: ${esc(d.wifi.ssid)} (${esc(d.wifi.signal || "")}%)`);
+        } else {
+          lines.push(esc(d.error || "Offline"));
+          if (p.last_seen) lines.push(`Last seen ${fmtLastSeen(p.last_seen)}`);
+          else if (eff && eff.at) lines.push(`Cached ${fmtAgo(eff.at)}`);
+        }
+        return `<div class="dcard${sel ? " sel" : ""}${d.online ? "" : " offline"}" data-dev="${esc(d.id)}">
+          <div class="dh">
+            <span class="dot ${d.online ? "up" : "down"}"></span>
+            <b>${esc(d.name)}</b>
+            <span class="badge ${d.online ? "b-ok" : "b-off"}">${d.online ? "online" : "offline"}</span>
+          </div>
+          <div class="dmeta">${lines.filter(Boolean).map(l => `<div>${l}</div>`).join("")}</div>
+          <div class="dlinks">
+            <span class="mono">${esc(d.addr || "")}${routeState ? ` · ${esc(routeState)}` : ""}</span>
+            ${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Open ${esc(d.url.replace(/^https?:\/\//, ""))} ↗</a>` : ""}
+          </div>
+        </div>`;
+      }).join("");
+    }
+
+    $("fleet").addEventListener("click", (e) => {
+      const card = e.target.closest("[data-dev]");
+      if (!card) return;
+      curDev = card.dataset.dev;
+      try { localStorage.setItem("ftmt-dev", curDev); } catch (_) {}
+      if (curDev !== "handheld" && BOXES.some(b => b.id === curDev)) {
+        liveBox = curDev;
+        try { localStorage.setItem("ftmt-live-box", liveBox); } catch (_) {}
+      }
+      paintFleet();
+      paintCurrentTab();
+    });
+
+    // ---------------- Tab switching
+    function setTab(t) {
+      curTab = t;
+      try { localStorage.setItem("ftmt-tab", t); } catch (_) {}
+      document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t));
+      document.querySelectorAll(".tab").forEach(el => el.classList.toggle("hidden", el.id !== "tab-" + t));
+      if (t !== "live" && liveOn) stopLive();
+      paintCurrentTab();
+    }
+    $("tabs").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-t]");
+      if (b) setTab(b.dataset.t);
+    });
+
+    function paintCurrentTab() {
+      if (curTab === "dev") paintDevDetail();
+      else if (curTab === "sites") loadSitesView();
+      else if (curTab === "kit") loadKit();
+      else if (curTab === "lib") loadLibrary();
+      else if (curTab === "live") { paintLiveBoxes(); refreshLiveBox(false); }
+    }
+
+    // ---------------- Device Detail tab
+    async function devAction(devId, body) {
+      try {
+        const r = await api(`/boxes/${encodeURIComponent(devId)}/do`, body);
+        toast(r.msg || (r.ok ? "Done" : "Failed"), r.ok ? "ok" : "bad");
+        setTimeout(() => loadFleet(true), 1200);
+      } catch (e) { toast(e.message, "bad"); }
+    }
+
+    function paintDevDetail() {
+      const d = activeDevObj();
+      if (!d) { $("dev-detail").innerHTML = `<section class="card"><p class="note">No device selected.</p></section>`; return; }
+      const v = d.online ? d : (d.last || d);
+      const staleCls = d.online ? "" : " stale";
+      const tiles = [];
+
+      if (d.kind === "handheld") {
+        const eth = v.eth0 || {};
+        const ram = v.ram || {};
+        tiles.push(
+          ["Status", d.online ? "Online" : "Offline", d.online ? "ok" : "bad"],
+          ["Panel", v.version || "-", ""],
+          ["Uptime", fmtUp(v.uptime_s), ""],
+          ["Battery", v.battery?.level != null ? `${v.battery.level}% (${v.battery.status || ""})` : "-", Number(v.battery?.level) < 20 ? "warn" : "ok"],
+          ["Temp", (v.temps || [])[0] || "-", ""],
+          ["RAM free", ram.available != null ? `${ram.available} / ${ram.total} MB` : "-", ""],
+          ["Storage free", v.data_free_mb != null ? `${v.data_free_mb} MB data · ${v.sd_free_mb ?? "?"} MB SD` : "-", ""],
+          ["Wire (cam0)", eth.carrier === "1" ? `Up ${eth.speed || ""}M` : "No link", eth.carrier === "1" ? "ok" : ""],
+          ["PoE 48V", v.poe ? "ON" : "off", v.poe ? "bad" : ""],
+          ["12V load", v.load12 || "0", ""]
+        );
+        const sys = (v.syslog?.lines || []).slice(-40).join("\n");
+        $("dev-detail").innerHTML = `
+          <section class="card${staleCls}">
+            <div class="row" style="margin-top:0">
+              <span class="dot ${d.online ? "up" : "down"}"></span>
+              <h2 style="margin:0;flex:1 1 auto">${esc(d.name)}${d.online ? "" : " (offline / cached)"}</h2>
+              ${d.url ? `<a class="btn" href="${esc(d.url)}" target="_blank" rel="noopener">Open ${esc(d.url)} ↗</a>` : ""}
+            </div>
+            ${v.poe ? `<div class="poe-live">48V PoE ACTIVE ON WIRE</div>` : ""}
+            <div class="tiles">${tiles.map(([k, val, cls]) => `<div class="tile ${cls}"><small>${esc(k)}</small><b>${esc(val)}</b></div>`).join("")}</div>
+            ${d.online ? `<div class="row">
+              <button id="hh-poe" class="${v.poe ? "" : "danger"}">${v.poe ? "PoE OFF" : "PoE ON"}</button>
+              <button id="hh-flash">${v.flash ? "Flashlight OFF" : "Flashlight ON"}</button>
+              <button id="hh-tone">Tone dry-run</button>
+              <button id="hh-kill" class="danger">Kill wire</button>
+            </div>` : ""}
+          </section>
+          <section class="card${staleCls}">
+            <h2>Syslog (${esc(v.syslog?.total ?? 0)} lines)</h2>
+            <pre class="log">${esc(sys || "No recent syslog lines.")}</pre>
+          </section>`;
+        if (d.online) {
+          $("hh-poe").onclick = (ev) => {
+            if (!v.poe && !armed("hh-poe", ev.target, "Tap again: 48V PoE ON")) return;
+            devAction("handheld", { a: v.poe ? "poe_off" : "poe_on" });
+          };
+          $("hh-flash").onclick = () => devAction("handheld", { a: v.flash ? "flash_off" : "flash_on" });
+          $("hh-tone").onclick = () => devAction("handheld", { a: v.tone?.on ? "tone_off" : "tone_on", dry: true });
+          $("hh-kill").onclick = (ev) => {
+            if (!armed("hh-kill", ev.target, "Tap again: Kill")) return;
+            devAction("handheld", { a: "kill" });
+          };
+        }
+        return;
+      }
+
+      // Box or MBP13 (fpi-web)
+      const eth = v.eth0 || {};
+      const ram = v.ram || {};
+      const disk = v.disk || {};
+      const lldp = v.lldp || {};
+      const rt = v.route || {};
+      tiles.push(
+        ["Status", d.online ? "Online" : "Offline", d.online ? "ok" : "bad"],
+        ["Panel", v.version || "-", ""],
+        ["Uptime", fmtUp(v.uptime_s), ""],
+        ["Mode", v.killed ? "KILLED" : (v.mode || "-"), v.killed ? "bad" : "ok"],
+        ["Temp", v.temp_c != null ? `${v.temp_c}°C` : "-", Number(v.temp_c) > 75 ? "warn" : ""],
+        ["RAM free", ram.avail_mb != null ? `${ram.avail_mb} / ${ram.total_mb} MB` : "-", ""],
+        ["Disk free", disk.free_gb != null ? `${disk.free_gb} / ${disk.total_gb} GB` : "-", ""],
+        ["Wi-Fi", v.wifi?.ssid ? `${v.wifi.ssid} (${v.wifi.signal || ""}%)` : (v.hotspot?.active ? `Hotspot ${v.hotspot.ssid || "FTMT"}` : "-"), ""],
+        [eth.name || "eth0", eth.carrier ? `Up ${eth.link?.speed > 0 ? eth.link.speed + "M" : ""}` : "No link", eth.carrier ? "ok" : ""],
+        ["Wire IPs", (eth.ips || []).join(", ") || "-", ""],
+        ["Route", rt.cidr ? `${rt.cidr} (${rt.state || ""})` : "off", rt.state === "active" ? "ok" : (rt.cidr ? "warn" : "")],
+        ["Identified", v.identify ? `${v.identify.count || 0} device(s)` : "-", ""]
+      );
+      if (lldp.switch || lldp.port) {
+        tiles.push(["Switch (LLDP)", `${lldp.switch || "?"} · ${lldp.port || ""}${lldp.vlan ? " VLAN " + lldp.vlan : ""}`, "ok"]);
+      }
+      if (v.usb?.mounted || v.usb?.image) {
+        tiles.push(["USB stick", v.usb.image || "mounted", "ok"]);
+      }
+
+      const svcs = v.services || [];
+      $("dev-detail").innerHTML = `
+        <section class="card${staleCls}">
+          <div class="row" style="margin-top:0">
+            <span class="dot ${d.online ? "up" : "down"}"></span>
+            <h2 style="margin:0;flex:1 1 auto">${esc(d.name)}${d.online ? "" : " (offline / cached)"}</h2>
+            ${d.url ? `<a class="btn" href="${esc(d.url)}" target="_blank" rel="noopener">Open ${esc(d.url)} ↗</a>` : ""}
+          </div>
+          <div class="tiles">${tiles.map(([k, val, cls]) => `<div class="tile ${cls}"><small>${esc(k)}</small><b>${esc(val)}</b></div>`).join("")}</div>
+          ${d.online ? `<div class="row">
+            <button id="fpi-ident">Identify wire</button>
+            <button id="fpi-kill" class="danger">Kill eth0</button>
+            <button id="fpi-rest">Restore wire</button>
+            ${rt.cidr ? `<button id="fpi-roff">Route off</button>` : ""}
+          </div>` : ""}
+        </section>
+        ${svcs.length ? `<section class="card${staleCls}">
+          <h2>Field services (eth0 only)</h2>
+          ${svcs.map(s => `<div class="item-row">
+            <div class="who">
+              <strong>${esc(s.title || s.name)}</strong> <span class="badge ${s.on ? "b-ok" : "b-off"}">${s.on ? "ON" : "off"}</span>
+              ${s.addr?.length ? `<div class="mono">${esc(s.addr[0])}</div>` : ""}
+              ${s.activity ? `<div class="note" style="margin:2px 0">${esc(s.activity)}</div>` : ""}
+            </div>
+            ${d.online && d.id === "box" ? `<button class="svc-tog" data-svc="${esc(s.name)}" data-on="${s.on ? 1 : 0}">${s.on ? "Turn off" : "Turn on"}</button>` : ""}
+          </div>`).join("")}
+        </section>` : ""}
+        <div id="fpi-extras" class="grid2"></div>`;
+
+      if (d.online) {
+        $("fpi-ident").onclick = () => devAction(d.id, { a: "identify" });
+        $("fpi-kill").onclick = (ev) => {
+          if (!armed("fpi-kill", ev.target, "Tap again: Kill eth0")) return;
+          devAction(d.id, { a: "kill" });
+        };
+        $("fpi-rest").onclick = (ev) => {
+          if (!armed("fpi-rest", ev.target, "Tap again: Restore")) return;
+          devAction(d.id, { a: "restore" });
+        };
+        if ($("fpi-roff")) $("fpi-roff").onclick = () => devAction(d.id, { a: "route_off" });
+        document.querySelectorAll(".svc-tog").forEach(btn => {
+          btn.onclick = () => devAction(d.id, { a: btn.dataset.on === "1" ? "svc_off" : "svc_on", name: btn.dataset.svc });
+        });
+        loadFpiExtras(d.id);
+      }
+    }
+
+    async function loadFpiExtras(devId) {
+      const box = $("fpi-extras");
+      if (!box) return;
+      try {
+        const [orb, flp, usb] = await Promise.all([
+          api(`/dev/data?id=${encodeURIComponent(devId)}&what=orbic`).catch(() => null),
+          api(`/dev/data?id=${encodeURIComponent(devId)}&what=flipper`).catch(() => null),
+          devId === "box" ? api(`/dev/data?id=box&what=usb`).catch(() => null) : Promise.resolve(null),
+        ]);
+        if (curDev !== devId || curTab !== "dev") return;
+        const parts = [];
+        if (orb?.data) {
+          const o = orb.data;
+          const rw = o.rayhunter_warnings || {};
+          parts.push(`<section class="card"><h2>Orbic RC400L</h2>
+            <p class="note">${o.dev?.present ? `Connected (${esc(o.dev.iface || "usb0")} ${esc(o.dev.usb_ip || "")})` : "Not plugged in"} · Pulls: ${(o.pulls || []).length} · Rayhunter warnings: ${esc(rw.total ?? 0)}</p></section>`);
+        }
+        if (flp?.data) {
+          const f = flp.data;
+          parts.push(`<section class="card"><h2>Flipper Zero</h2>
+            <p class="note">${f.dev?.present ? `Connected (${esc(f.dev.port || "")})` : "Not plugged in"} · Pulls: ${(f.pulls || []).length} · UART logs: ${(f.uart_logs || []).length}</p></section>`);
+        }
+        if (usb?.data) {
+          const u = usb.data;
+          const curImg = u.status?.image || u.status?.mounted || "none";
+          parts.push(`<section class="card"><h2>USB Stick</h2>
+            <p class="note">Mounted: <strong>${esc(curImg)}</strong> · ${(u.images || []).length} ISOs in /srv/iso</p></section>`);
+        }
+        box.innerHTML = parts.join("");
+      } catch (_) {}
+    }
+
+    // ---------------- Sites & Cams tab
+    $("sites-sub").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-s]");
+      if (!b) return;
+      curSub = b.dataset.s;
+      document.querySelectorAll("#sites-sub button").forEach(x => x.classList.toggle("on", x.dataset.s === curSub));
+      loadSitesView(false);
+    });
+    $("sites-ref").onclick = () => loadSitesView(true);
+
+    async function loadSitesView(fresh) {
+      const d = activeDevObj();
+      if (!d) return;
+      $("sites-dev-lbl").textContent = `${d.name} — Sites & Cameras`;
+      $("sites-msg").textContent = "Loading…";
+      try {
+        if (curSub === "conn") {
+          const what = d.kind === "handheld" ? "lastscan" : "connected";
+          const res = await api(`/dev/data?id=${encodeURIComponent(d.id)}&what=${what}${fresh ? "&fresh=1" : ""}`);
+          paintConn(d, res);
+        } else if (curSub === "camlog") {
+          if (d.kind === "handheld") {
+            $("sites-msg").textContent = "Handheld uses Saved sites / Last scan; Cam log lives on FTMT Box / MacBook 13.";
+            $("sites-body").innerHTML = "";
+            return;
+          }
+          await ensureMediaKey();
+          const qs = CAMLOG_SITE ? `&site=${encodeURIComponent(CAMLOG_SITE)}` : "";
+          const res = await api(`/dev/data?id=${encodeURIComponent(d.id)}&what=camlog${qs}${fresh ? "&fresh=1" : ""}`);
+          paintCamlog(d, res);
+        } else {
+          await ensureMediaKey().catch(() => {});
+          const res = await api(`/dev/data?id=${encodeURIComponent(d.id)}&what=map${fresh ? "&fresh=1" : ""}`);
+          paintSitesMap(d, res);
+        }
+      } catch (e) {
+        $("sites-msg").textContent = e.message;
+        $("sites-body").innerHTML = "";
+      }
+    }
+
+    function paintConn(d, res) {
+      const data = res.data || {};
+      $("sites-msg").textContent = (res.online ? "Live from device" : `Offline / cached (${fmtAgo(res.at)})`) + (data.at || data.t ? ` · scan ${fmtAgo(data.at || data.t)}` : "");
+      if (d.kind === "handheld") {
+        const list = [...(data.cams || []), ...(data.others || [])];
+        $("sites-body").innerHTML = list.length ? `<section class="card">${list.map(x => `<div class="item-row">
+          <div class="who"><strong>${esc(x.ip || x.mac || "?")}</strong> <span class="badge b-off">${esc(x.maker || x.type || "device")}</span>
+          <div class="note" style="margin:2px 0">${esc([x.model, x.mac, x.ports?.join(",")].filter(Boolean).join(" · "))}</div></div>
+        </div>`).join("")}</section>` : `<section class="card"><p class="note">No devices in last scan.</p></section>`;
+        return;
+      }
+      const devs = data.devices || [];
+      $("sites-body").innerHTML = devs.length ? `<section class="card">
+        <p class="note">${devs.length} device(s) on wire${data.lldp?.name ? ` · Switch ${esc(data.lldp.name)} ${esc(data.lldp.port || "")}` : ""}</p>
+        ${devs.map(x => `<div class="item-row">
+          <span style="font-size:1.3rem">${ICON[x.type] || ICON.other}</span>
+          <div class="who">
+            <strong>${esc(x.ip || x.mac || "?")}</strong> <span class="badge b-off">${esc(x.maker || x.vendor || x.type || "device")}</span>
+            <div class="note" style="margin:2px 0">${esc([x.model, x.name, x.firmware ? "fw " + x.firmware : "", x.mac].filter(Boolean).join(" · "))}</div>
+          </div>
+        </div>`).join("")}
+      </section>` : `<section class="card"><p class="note">No devices identified yet.</p></section>`;
+    }
+
+    function paintSitesMap(d, res) {
+      const data = res.data || {};
+      const sites = data.sites || [];
+      $("sites-msg").textContent = (res.online ? "Live from device" : `Offline / cached (${fmtAgo(res.at)})`) + ` · ${sites.length} site(s)`;
+      if (!sites.length) { $("sites-body").innerHTML = `<section class="card"><p class="note">No saved sites on ${esc(d.name)}.</p></section>`; return; }
+      if (!MAP_SITE || !sites.some(s => s.site === MAP_SITE)) MAP_SITE = sites[0].site;
+      const cur = sites.find(s => s.site === MAP_SITE) || sites[0];
+      const devs = cur.devices || [];
+      const chips = sites.map(s => `<button class="chip${s.site === cur.site ? " on" : ""}" data-ms="${esc(s.site)}">${esc(s.site)} (${s.n ?? (s.devices || []).length})</button>`).join("");
+      $("sites-body").innerHTML = `
+        <section class="card">
+          <div class="chips" id="ms-chips">${chips}</div>
+          <div class="row"><input id="ms-q" type="search" placeholder="Filter ${devs.length} devices (IP, MAC, model, maker)" autocomplete="off" spellcheck="false" /></div>
+          <div id="ms-list"></div>
+        </section>`;
+      $("ms-chips").onclick = (e) => {
+        const b = e.target.closest("[data-ms]");
+        if (!b) return;
+        MAP_SITE = b.dataset.ms;
+        paintSitesMap(d, res);
+      };
+      const drawList = () => {
+        const q = ($("ms-q").value || "").trim().toLowerCase();
+        const f = q ? devs.filter(x => `${x.ip} ${x.mac} ${x.maker} ${x.model} ${x.name} ${x.label} ${x.type}`.toLowerCase().includes(q)) : devs;
+        $("ms-list").innerHTML = f.slice(0, 250).map(x => {
+          const thumb = x.thumb && MKEY.k ? devFileUrl(d.id, x.thumb) : "";
+          const shot = (x.shot || x.thumb) && MKEY.k ? devFileUrl(d.id, x.shot || x.thumb) : "";
+          return `<div class="item-row">
+            ${thumb ? `<img class="thumb" src="${esc(thumb)}" alt="" loading="lazy" style="cursor:pointer" data-shot="${esc(shot)}" data-cap="${esc((x.ip || "") + " " + (x.model || x.maker || ""))}" />` : `<div class="thumb">${ICON[x.type] || ICON.other}</div>`}
+            <div class="who">
+              <strong>${esc(x.ip || x.mac || "?")}</strong>
+              ${x.online ? `<span class="badge b-ok">online</span>` : `<span class="badge b-off">${esc(x.state || "saved")}</span>`}
+              <div class="note" style="margin:2px 0">${esc([x.maker || x.brand, x.model, x.label || x.name, x.mac].filter(Boolean).join(" · "))}</div>
+            </div>
+          </div>`;
+        }).join("") + (f.length > 250 ? `<p class="note">Showing first 250 of ${f.length} matching devices.</p>` : "");
+      };
+      $("ms-q").oninput = drawList;
+      $("ms-list").onclick = (e) => {
+        const img = e.target.closest("[data-shot]");
+        if (img) openModal(img.dataset.cap, img.dataset.shot, "");
+      };
+      drawList();
+    }
+
+    function paintCamlog(d, res) {
+      const data = res.data || {};
+      const sites = data.sites || [];
+      const cur = data.site || sites[0];
+      const cams = data.cams || [];
+      $("sites-msg").textContent = (res.online ? "Live from device" : `Offline / cached (${fmtAgo(res.at)})`) + ` · ${sites.length} cam log site(s)`;
+      if (!sites.length) { $("sites-body").innerHTML = `<section class="card"><p class="note">No camera log captures on ${esc(d.name)}.</p></section>`; return; }
+      const chips = sites.map(s => `<button class="chip${cur && s.dir === cur.dir ? " on" : ""}" data-cs="${esc(s.dir)}">${esc(s.site || s.dir)} (${s.snapped ?? 0}/${s.cams ?? 0})</button>`).join("");
+      $("sites-body").innerHTML = `
+        <section class="card">
+          <div class="chips" id="cs-chips">${chips}</div>
+          <p class="note">${cur ? `${esc(cur.site)} · ${cur.cams} cams, ${cur.snapped} snapped, ${cur.needsLogin} need login` : ""}</p>
+          <div class="row">
+            <input id="cs-q" type="search" placeholder="Filter cameras (IP, MAC, model, maker)" autocomplete="off" spellcheck="false" />
+            <button class="chip" id="cs-snapped">With photo only</button>
+          </div>
+          <div id="cs-grid" class="camgrid"></div>
+        </section>`;
+      let onlySnap = false;
+      $("cs-chips").onclick = (e) => {
+        const b = e.target.closest("[data-cs]");
+        if (!b) return;
+        CAMLOG_SITE = b.dataset.cs;
+        loadSitesView(false);
+      };
+      $("cs-snapped").onclick = () => { onlySnap = !onlySnap; $("cs-snapped").classList.toggle("on", onlySnap); drawCams(); };
+      const drawCams = () => {
+        const q = ($("cs-q").value || "").trim().toLowerCase();
+        let f = cams;
+        if (onlySnap) f = f.filter(c => c.hasThumb || c.hasShot);
+        if (q) f = f.filter(c => `${c.ip} ${c.mac} ${c.maker} ${c.model}`.toLowerCase().includes(q));
+        $("cs-grid").innerHTML = f.slice(0, 180).map(c => {
+          const sdir = cur.dir;
+          const th = c.hasThumb ? devFileUrl(d.id, `camlog/${sdir}/${c.dir}/thumb.jpg`) : "";
+          const full = c.hasShot ? devFileUrl(d.id, `camlog/${sdir}/${c.dir}/latest.jpg`) : th;
+          return `<div class="camcard" data-full="${esc(full)}" data-cap="${esc((c.ip || "") + " · " + (c.maker || "") + " " + (c.model || ""))}" data-meta="${esc([c.mac, c.firmware ? "fw " + c.firmware : "", c.lastSnap ? "snap " + fmtAgo(c.lastSnap) : c.snapError || (c.needsLogin ? "needs login" : "")].filter(Boolean).join(" · "))}">
+            ${th ? `<img src="${esc(th)}" alt="" loading="lazy" />` : `<div class="ph">${c.needsLogin ? "Needs login" : "No shot"}</div>`}
+            <div class="cb"><b>${esc(c.ip || c.mac || "?")}</b>${esc([c.maker, c.model].filter(Boolean).join(" "))}<div class="mono">${esc(c.mac || "")}</div></div>
+          </div>`;
+        }).join("") || `<p class="note">No matching cameras.</p>`;
+      };
+      $("cs-q").oninput = drawCams;
+      $("cs-grid").onclick = (e) => {
+        const card = e.target.closest(".camcard");
+        if (card && card.dataset.full) openModal(card.dataset.cap, card.dataset.full, card.dataset.meta);
+      };
+      drawCams();
+    }
+
+    function openModal(title, src, meta) {
+      $("m-title").textContent = title || "Snapshot";
+      $("m-img").src = src;
+      $("m-open").href = src;
+      $("m-meta").textContent = meta || "";
+      $("modal").classList.remove("hidden");
+    }
+    $("m-close").onclick = () => { $("modal").classList.add("hidden"); $("m-img").removeAttribute("src"); };
+    $("modal").onclick = (e) => { if (e.target === $("modal")) $("m-close").click(); };
+
+    // ---------------- Kit tab
+    $("kit-ref").onclick = () => loadKit(true);
+    $("kit-q").oninput = () => paintKit();
+    $("kit-low").onclick = () => { KIT_LOW = !KIT_LOW; $("kit-low").classList.toggle("on", KIT_LOW); paintKit(); };
+    $("kit-open").onclick = () => { KIT_OPEN = !KIT_OPEN; $("kit-open").classList.toggle("on", KIT_OPEN); paintKit(); };
+
+    async function loadKit(fresh) {
+      const d = activeDevObj();
+      if (!d) return;
+      $("kit-title").textContent = `${d.name} — Kit`;
+      $("kit-badge").textContent = "loading…";
+      try {
+        if (d.id !== "handheld") await ensureMediaKey().catch(() => {});
+        const r = await api(`/kit?id=${encodeURIComponent(d.id)}${fresh ? "&fresh=1" : ""}`);
+        DATA["kit:" + d.id] = r.data ? { online: r.online, stale: r.stale, at: r.at, ...r.data } : r;
+        paintKit();
+      } catch (e) {
+        $("kit-badge").textContent = "error";
+        $("kit-note").textContent = e.message;
+      }
+    }
+
+    function paintKit() {
+      const d = activeDevObj();
+      if (!d) return;
+      const k = DATA["kit:" + d.id];
+      if (!k) return;
+      const live = !!k.online;
+      $("kit-badge").textContent = live ? "live" : (k.stale ? "cached" : "offline");
+      $("kit-badge").className = "badge " + (live ? "b-ok" : (k.stale ? "b-wait" : "b-bad"));
+      $("kit-note").textContent = live ? `Local kit on ${d.name}${d.id === "box" ? " (Out / In / Move need a 2nd tap)" : " (read-only snapshot)"}` : (k.error || "Offline");
+
+      const conts = k.containers || [];
+      const items = Object.values(k.items || {});
+      const low = items.filter(i => i.min > 0 && (i.qty || 0) <= i.min).length;
+      const total = items.reduce((a, i) => a + (i.qty || 0), 0);
+      $("kit-tiles").innerHTML = [
+        ["Containers", conts.length, ""],
+        ["Items", items.length, ""],
+        ["Total units", total, ""],
+        ["Low stock", low, low ? "warn" : "ok"]
+      ].map(([l, v, c]) => `<div class="tile ${c}"><small>${l}</small><b>${v}</b></div>`).join("");
+
+      const q = ($("kit-q").value || "").trim().toLowerCase();
+      const byC = {};
+      for (const it of items) {
+        if (KIT_LOW && !(it.min > 0 && (it.qty || 0) <= it.min)) continue;
+        if (q && !`${it.name || ""} ${it.part || ""} ${it.description || ""} ${it.id || ""}`.toLowerCase().includes(q)) continue;
+        (byC[it.container || ""] ||= []).push(it);
+      }
+      const canEdit = live && d.id === "box";
+      $("kit-list").innerHTML = conts.map(c => {
+        const list = byC[c.id] || [];
+        if ((q || KIT_LOW) && !list.length) return "";
+        return `<details class="card kc"${(KIT_OPEN || q || KIT_LOW) ? " open" : ""}>
+          <summary><h2>${esc(c.name)}</h2><span class="badge b-off">${list.length}</span></summary>
+          ${list.map(it => {
+            const p = it.photo && MKEY.k && d.id !== "handheld" ? devFileUrl(d.id, "kit/img/" + it.photo.replace(/^.*\//, "")) : "";
+            return `<div class="item-row" data-id="${esc(it.id)}">
+              ${p ? `<img class="thumb" src="${esc(p)}" alt="" loading="lazy" />` : `<div class="thumb">📦</div>`}
+              <div class="who">
+                <strong>${esc(it.name || it.part || it.id)}</strong>
+                <div class="note" style="margin:2px 0">${esc([it.part, it.description].filter(Boolean).join(" · "))}</div>
+              </div>
+              <span class="badge ${it.min > 0 && (it.qty || 0) <= it.min ? "b-wait" : "b-ok"}">qty ${it.qty ?? 0}</span>
+              ${canEdit ? `<div class="acts">
+                <button data-kact="out">Out</button>
+                <button data-kact="in">In</button>
+              </div>` : ""}
+            </div>`;
+          }).join("") || `<p class="note">Empty</p>`}
+        </details>`;
+      }).join("") || `<section class="card"><p class="note">No matching kit items.</p></section>`;
+
+      const logs = k.log || [];
+      $("kit-log-card").classList.toggle("hidden", !logs.length);
+      $("kit-log").innerHTML = logs.slice(0, 15).map(l => `<div class="mono">${esc(l.t || "")} ${esc(l.mode || "")} ${esc(l.name || l.id || "")} -> ${esc(l.msg || l.result || "")}</div>`).join("");
+    }
+
+    $("kit-list").addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-kact]");
+      if (!b) return;
+      const row = b.closest("[data-id]");
+      const id = row?.dataset.id, act = b.dataset.kact;
+      if (!id || !armed(`kit:${act}:${id}`, b, `Tap: ${act}`)) return;
+      try {
+        const r = await api("/kit/do", { a: act, id });
+        toast(r.msg || "Done", r.ok ? "ok" : "bad");
+        loadKit(true);
+      } catch (err) { toast(err.message, "bad"); }
+    });
+
+    // ---------------- Library tab
+    $("lib-ref").onclick = () => loadLibrary(true);
+    $("lib-q").oninput = () => paintLibrary();
+    $("lib-kinds").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-k]");
+      if (!b) return;
+      LIB_KIND = b.dataset.k;
+      document.querySelectorAll("#lib-kinds button").forEach(x => x.classList.toggle("on", x.dataset.k === LIB_KIND));
+      paintLibrary();
+    });
+
+    async function loadLibrary(fresh) {
+      const d = activeDevObj();
+      if (!d) return;
+      $("lib-title").textContent = `${d.name} — Library`;
+      $("lib-badge").textContent = "loading…";
+      try {
+        if (d.id !== "handheld") await ensureMediaKey().catch(() => {});
+        const r = await api(`/library?id=${encodeURIComponent(d.id)}${fresh ? "&fresh=1" : ""}`);
+        DATA["lib:" + d.id] = r;
+        paintLibrary();
+      } catch (e) {
+        $("lib-badge").textContent = "error";
+        $("lib-note").textContent = e.message;
+      }
+    }
+
+    function paintLibrary() {
+      const d = activeDevObj();
+      if (!d) return;
+      const l = DATA["lib:" + d.id];
+      if (!l) return;
+      const live = !!l.online;
+      $("lib-badge").textContent = live ? "live" : (l.stale ? "cached" : "offline");
+      $("lib-badge").className = "badge " + (live ? "b-ok" : (l.stale ? "b-wait" : "b-bad"));
+      $("lib-note").textContent = live ? `Manuals & firmware on ${d.name}` : (l.error || "Offline");
+
+      const q = ($("lib-q").value || "").trim().toLowerCase();
+      const man = (l.manuals || []).filter(m => {
+        if (LIB_KIND === "fw") return false;
+        if (LIB_KIND === "hh" && !m.on_hh) return false;
+        return !q || `${m.cat} ${m.mfr} ${m.name}`.toLowerCase().includes(q);
+      });
+      const fw = (l.firmware || []).filter(f => {
+        if (LIB_KIND === "man" || LIB_KIND === "hh") return false;
+        return !q || `${f.maker} ${f.series} ${f.model} ${f.version} ${f.notes || ""}`.toLowerCase().includes(q);
+      });
+
+      const sections = [];
+      if (man.length) {
+        sections.push(`<section class="card"><h2>Manuals (${man.length})</h2>${man.slice(0, 120).map(m => {
+          const href = !m.bundle && MKEY.k && d.id !== "handheld" ? devFileUrl(d.id, m.path) : "";
+          return `<div class="item-row">
+            <div class="who">
+              ${href ? `<a href="${esc(href)}" target="_blank" rel="noopener"><strong>${esc(m.name)}</strong></a>` : `<strong>${esc(m.name)}</strong>`}
+              <div class="note" style="margin:2px 0">${esc(m.cat || "")} · ${esc(m.mfr || "")} · ${fmtBytes(m.size)}${m.on_hh ? " · on Handheld" : ""}</div>
+            </div>
+          </div>`;
+        }).join("")}</section>`);
+      }
+      if (fw.length) {
+        sections.push(`<section class="card"><h2>Firmware (${fw.length})</h2>${fw.slice(0, 80).map(f => `<div class="item-row">
+          <div class="who">
+            <strong>${esc(f.maker)} ${esc(f.series || f.model || "")}</strong> <span class="badge b-off">${esc(f.version || "")}</span>
+            ${f.notes ? `<div class="note" style="margin:2px 0">${esc(f.notes)}</div>` : ""}
+            <div class="mono">${(f.files || []).map(x => {
+              const href = MKEY.k && d.id !== "handheld" ? devFileUrl(d.id, x.path) : "";
+              return href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(x.name)}</a> (${fmtBytes(x.size)})` : `${esc(x.name)} (${fmtBytes(x.size)})`;
+            }).join(" · ")}</div>
+          </div>
+        </div>`).join("")}</section>`);
+      }
+      if (l.howto?.flow && !q) {
+        sections.push(`<section class="card"><details><summary>Upgrade guide (HOW-TO-UPGRADE)</summary><pre class="log">${esc(l.howto.flow)}</pre></details></section>`);
+      }
+      $("lib-list").innerHTML = sections.join("") || `<section class="card"><p class="note">No matching files.</p></section>`;
+    }
+
+    // ---------------- Live / Route tab (Cameras via se)
+    function paintLiveBoxes() {
+      const choices = BOXES.filter(b => b.kind === "box" || b.kind === "home");
+      if (!choices.some(b => b.id === liveBox) && choices.length) liveBox = choices[0].id;
+      $("live-boxes").innerHTML = choices.map(b => `<button class="chip${b.id === liveBox ? " on" : ""}" data-lb="${esc(b.id)}">${esc(b.name)}</button>`).join("");
+    }
+    $("live-boxes").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-lb]");
+      if (!b) return;
+      liveBox = b.dataset.lb;
+      try { localStorage.setItem("ftmt-live-box", liveBox); } catch (_) {}
+      CAMS = []; paintCams(); closeView(); paintLiveBoxes(); refreshLiveBox(true);
+    });
+
+    async function refreshLiveBox(fresh) {
+      if (!auth.currentUser) return;
+      try {
+        LSTATE = await api(`/box?id=${encodeURIComponent(liveBox)}${fresh ? "&fresh=1" : ""}`);
+      } catch (e) { $("live-bmsg").textContent = e.message; return; }
+      const d = LSTATE, isBox = d.kind === "box";
+      $("live-bname").textContent = d.name || liveBox;
+      $("live-dot").className = "dot " + (isBox ? (d.online ? "up" : "down") : "up");
+      $("live-bstat").textContent = isBox ? (d.online ? "online" : (d.error || "offline")) : "Home LAN (se)";
+      $("live-route-box").classList.toggle("hidden", !isBox);
+
+      const rs = d.route_state || "unknown";
+      const [cls, lbl, help] = ST[rs] || ST.unknown;
+      $("live-rbadge").className = "badge " + cls;
+      $("live-rbadge").textContent = lbl;
+      const rt = d.route || {};
+      $("live-rinfo").textContent = rt.cidr ? `${rt.cidr}${rt.via ? " via " + rt.via : ""}` : "";
+      $("live-rhelp").textContent = (d.se_overlap?.length ? `Subnet overlaps se (${d.se_overlap.join(", ")}). ` : "") + help;
+      if (rt.cidr && !$("live-cidr").value) $("live-cidr").value = rt.cidr;
+
+      const subs = d.identify?.subnets || [];
+      $("live-subs").innerHTML = subs.map(s => `<button class="chip" data-cidr="${esc(s.cidr)}" ${s.blocked ? `disabled title="${esc(s.blocked)}"` : ""}>${esc(s.cidr)} (${s.devices})</button>`).join("");
+
+      const dc = d.discover || {};
+      $("c-dmsg").textContent = dc.state === "running" ? `Probing ${dc.cidr}…` : (dc.msg || "");
+      if (dc.found) { CAMS = dc.found; paintCams(); }
+      else if (!CAMS.length && d.identify?.devices?.length) {
+        CAMS = d.identify.devices.filter(x => ["camera", "nvr", "encoder"].includes(x.type) && x.ip && !x.ip.startsWith("169.254."));
+        paintCams();
+      }
+      if (dc.state === "running") setTimeout(() => refreshLiveBox(false), 1800);
+      paintRelays(d.relays || []);
+    }
+
+    $("live-subs").onclick = (e) => { const b = e.target.closest("[data-cidr]"); if (b && !b.disabled) $("live-cidr").value = b.dataset.cidr; };
+    $("live-ident").onclick = async () => { try { const r = await api("/identify", { box: liveBox }); toast(r.msg, "ok"); } catch (e) { toast(e.message, "bad"); } };
+    $("live-ron").onclick = async () => {
+      const cidr = $("live-cidr").value.trim(); if (!cidr) return;
+      try { const r = await api("/route", { box: liveBox, cidr }); toast(r.msg || "Route updated", r.ok ? "ok" : "bad"); refreshLiveBox(true); }
+      catch (e) { toast(e.message, "bad"); }
+    };
+    $("live-roff").onclick = async () => {
+      try { const r = await api("/route", { box: liveBox, off: true }); toast(r.msg || "Route off", "ok"); refreshLiveBox(true); }
+      catch (e) { toast(e.message, "bad"); }
+    };
+    $("live-kill").onclick = async (e) => {
+      if (!armed("live-kill", e.target, "Tap again: Kill eth0")) return;
+      try { const r = await api("/kill", { box: liveBox }); toast(r.msg, r.ok ? "ok" : "bad"); refreshLiveBox(true); }
+      catch (err) { toast(err.message, "bad"); }
+    };
+
+    $("c-user").oninput = () => { cred.user = $("c-user").value; };
+    $("c-pass").oninput = () => { cred.pass = $("c-pass").value; };
+    $("c-disc").onclick = async () => { try { const r = await api("/discover", { box: liveBox }); $("c-dmsg").textContent = r.msg || "Probing…"; setTimeout(() => refreshLiveBox(false), 1200); } catch (e) { toast(e.message, "bad"); } };
+
+    $("a-maker").innerHTML = MAKERS.map(m => `<option value="${m}">${m}</option>`).join("");
+    $("a-add").onclick = () => {
+      const ip = $("a-ip").value.trim(); if (!ip) return;
+      const c = { ip, maker: $("a-maker").value, type: "camera", open: [80, 554] };
+      CAMS = [c, ...CAMS.filter(x => x.ip !== ip)];
+      $("a-ip").value = "";
+      paintCams();
+      openCam(c);
+    };
+
+    function paintCams() {
+      $("cams").innerHTML = CAMS.length ? CAMS.map((c, i) => `<div class="item-row">
+        <span style="font-size:1.3rem">${ICON[c.type] || ICON.camera}</span>
+        <div class="who">
+          <strong>${esc(c.ip)}</strong> ${c.maker ? `<span class="badge b-off">${esc(c.maker)}</span>` : ""}
+          <div class="note" style="margin:2px 0">${esc([c.model, c.name, c.firmware ? "fw " + c.firmware : ""].filter(Boolean).join(" · "))}</div>
+        </div>
+        <div class="acts">
+          <button data-cam="${i}">View</button>
+          <button data-web="${i}">Web</button>
+        </div>
+      </div>`).join("") : `<p class="note">Route a subnet (or select Home LAN) and tap Find cameras.</p>`;
+    }
+    $("cams").onclick = (e) => {
+      const vc = e.target.closest("[data-cam]"), wb = e.target.closest("[data-web]");
+      if (vc) openCam(CAMS[+vc.dataset.cam]);
+      if (wb) openWeb(CAMS[+wb.dataset.web]);
+    };
+
+    function pathFor(c, q) { const p = RTSP[c.maker || "other"] || RTSP.other; return p[q === "main" ? 1 : 0]; }
+    function openCam(c) {
+      if (!c) return;
+      stopLive(); VIEW = c;
+      $("view-card").classList.remove("hidden");
+      $("v-title").textContent = `${c.ip}${c.maker ? " (" + c.maker + ")" : ""}`;
+      $("v-path").value = pathFor(c, $("v-q").value);
+      $("v-over").textContent = "Tap Live"; $("v-over").classList.remove("hidden");
+      $("view-card").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    $("v-q").onchange = () => { if (VIEW) $("v-path").value = pathFor(VIEW, $("v-q").value); };
+    function camBody(extra) { return { box: liveBox, ip: VIEW.ip, maker: VIEW.maker || "other", user: cred.user, pass: cred.pass, path: $("v-path").value.trim(), ...extra }; }
+    async function startLive() {
+      if (!VIEW) return;
+      $("v-over").textContent = "Connecting…"; $("v-over").classList.remove("hidden");
+      try {
+        const r = await api("/live", camBody({ quality: $("v-q").value }));
+        if (!r.k) throw new Error(r.error || "no ticket");
+        IDLE_S = r.idle_s || IDLE_S; liveOn = true; lastKeep = Date.now();
+        const img = $("v-img");
+        img.onload = () => $("v-over").classList.add("hidden");
+        img.onerror = () => { if (liveOn) setTimeout(() => refreshLiveBox(false), 600); };
+        img.src = `${API}/live/stream?k=${encodeURIComponent(r.k)}`;
+        $("v-msg").textContent = `Live stops after ${Math.round(IDLE_S / 60)} min without a tap.`;
+      } catch (e) { liveEnded(e.message); }
+    }
+    function liveEnded(t) { liveOn = false; $("v-img").removeAttribute("src"); $("v-over").textContent = (t || "Stopped") + " - tap Live"; $("v-over").classList.remove("hidden"); }
+    async function stopLive() { if (!liveOn) return; liveEnded("Stopped"); try { await api("/live/stop", { box: liveBox }); } catch (_) {} }
+    function closeView() { stopLive(); VIEW = null; $("view-card").classList.add("hidden"); }
+    $("v-live").onclick = startLive; $("v-stop").onclick = stopLive; $("v-close").onclick = closeView;
+    $("view-card").addEventListener("pointerdown", () => { if (liveOn && Date.now() - lastKeep > 30000) { lastKeep = Date.now(); api("/live/keep", { box: liveBox }).catch(() => {}); } });
+
+    async function openWeb(c) {
+      if (!c) return;
+      const port = (c.open || []).includes(80) || !c.open ? 80 : (c.open.includes(443) ? 443 : 80);
+      const w = window.open("", "_blank");
+      try {
+        const r = await api("/web", { box: liveBox, ip: c.ip, port });
+        if (w) w.location = r.url; else location.href = r.url;
+        toast(`Relay opened: ${r.url}`, "ok");
+        refreshLiveBox(false);
+      } catch (e) { if (w) w.close(); toast(e.message, "bad"); }
+    }
+    $("v-web").onclick = () => VIEW && openWeb(VIEW);
+    function paintRelays(list) {
+      $("relays").innerHTML = list.length ? `Open relays: ${list.map(r => `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.ip)}</a>`).join(" · ")} <button id="rl-close" class="mini">Close all</button>` : "";
+      if ($("rl-close")) $("rl-close").onclick = async () => { await api("/web/close", { box: liveBox }).catch(() => {}); refreshLiveBox(false); };
+    }
+
+    $("v-snap").onclick = async () => {
+      if (!VIEW) return;
+      $("v-msg").textContent = "Taking snapshot…";
+      try {
+        const blob = await api("/snap", camBody({ quality: "main", path: $("v-q").value === "main" ? $("v-path").value.trim() : "" }));
+        snapBlob = blob; if (snapUrl) URL.revokeObjectURL(snapUrl); snapUrl = URL.createObjectURL(blob);
+        $("s-img").src = snapUrl; $("snap-card").classList.remove("hidden");
+        const oct = VIEW.ip.split(".").pop(), ts = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+        $("s-dl").href = snapUrl; $("s-dl").download = `snap-${VIEW.ip}-${ts}.jpg`;
+        if (!$("s-name").value) $("s-name").value = "cam" + oct;
+        $("v-msg").textContent = ""; $("s-msg").textContent = "";
+        loadTasks();
+      } catch (e) { $("v-msg").textContent = e.message; }
+    };
+    $("s-close").onclick = () => $("snap-card").classList.add("hidden");
+
+    async function loadTasks() {
+      if (TASKS.length || !auth.currentUser) return;
+      try {
+        const snap = await get(query(ref(database, `${TELAID}/tasks`), limitToLast(60)));
+        const v = snap.val() || {};
+        TASKS = Object.entries(v).map(([id, t]) => ({ id, ...t })).sort((a, b) => (b.startTime || "").localeCompare(a.startTime || "")).slice(0, 30);
+        $("s-task").innerHTML = `<option value="">Pick a job…</option>` + TASKS.map(t => `<option value="${esc(t.id)}">${esc(t.siteName || t.title || t.id)}</option>`).join("");
+      } catch (_) {}
+    }
+    $("s-save").onclick = async () => {
+      const tid = $("s-task").value, t = TASKS.find(x => x.id === tid);
+      if (!t || !snapBlob) { $("s-msg").textContent = "Pick a job first."; return; }
+      try {
+        const resized = await resizeImg(snapBlob, 2048);
+        const stamped = await stampImg(resized, $("s-label").value.trim() || `${t.siteName || tid} ${VIEW?.ip || ""}`);
+        const folder = t.project || tid;
+        const name = ($("s-name").value.trim() || "cam").replace(/[^A-Za-z0-9_-]/g, "") + ".jpg";
+        const path = `${TELAID}/tasks/images/${folder}/${name}`;
+        await uploadBytes(storageRef(storage, path), stamped, { contentType: "image/jpeg" });
+        toast("Saved to job", "ok");
+        $("s-msg").textContent = "Saved to " + path;
+      } catch (e) { $("s-msg").textContent = e.message; }
+    };
+
+    // ---------------- Fleet load + boot
+    async function loadFleet(fresh) {
+      if (!auth.currentUser) return;
+      try {
+        const r = await api("/boxes?status=1");
+        BOXES = r.boxes || [];
+        RTSP = r.rtsp || RTSP;
+        IDLE_S = r.live_idle_s || IDLE_S;
+        FLEET = r.status || [];
+        $("relay-err").classList.add("hidden");
+        if (!FLEET.some(d => d.id === curDev)) {
+          curDev = (FLEET.find(d => d.online) || FLEET[0] || {}).id || "box";
+        }
+        paintFleet();
+        paintCurrentTab();
+      } catch (e) {
+        $("relay-err").classList.remove("hidden");
+        $("relay-err").innerHTML = `se relay unavailable (${esc(e.message)}). Direct Tailscale links: <a href="http://box" target="_blank" rel="noopener"><code>http://box</code></a> · <a href="http://handheld:8080" target="_blank" rel="noopener"><code>http://handheld:8080</code></a> · <a href="http://mbp13" target="_blank" rel="noopener"><code>http://mbp13</code></a>`;
+      }
+    }
+
+    $("ref-all").onclick = () => loadFleet(true);
+
+    onAuthStateChanged(auth, async (u) => {
+      const ok = !!u;
+      $("gate-card").classList.toggle("hidden", ok);
+      $("app").classList.toggle("hidden", !ok);
+      if (!ok) {
+        $("gate-msg").textContent = "Sign in to see which FTMT devices are online and view their data.";
+        return;
+      }
+      setTab(curTab);
+      await loadFleet(false);
+    });
+  </script>
+</body>
+
+</html>
