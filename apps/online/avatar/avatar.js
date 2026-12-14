@@ -14,6 +14,8 @@
  *   opts.focus = [x, y]                // rig point kept in view when the stage crops the art (cover fit)
  *   opts.resolve = file => Promise<url> // optional: where rig/part files come from (default base + file)
  *   opts.pose = 'name' | index         // optional: force a pose from part.poses[] (default: random per load)
+ *   await av.setPose('sit_chair')      // runtime pose from rig.pose_sets (see SET POSES below); 'stand' / null = rig default
+ *   av.poseSets / av.poseName          // names available / current runtime pose
  * 2026-11-13 voice build: mouth follows rig.mouth.line (refine_mouth.py) - per-column gap with closed corners, lower lip
  * blends into the jaw drop (no shear/doubled line), visemes crossfade instead of stepping.
  *
@@ -168,9 +170,18 @@
       const bust = u => /^(blob|data):/.test(u) ? u : u + (u.indexOf('?') < 0 ? '?' : '&') + 'rv=' + (hv >>> 0).toString(36);
       const imgs = await Promise.all(parts.map(async p => loadImg(bust(await url(p.file)))));
       const so = { closed: 0, half: 1, open: 2 };
-      this.parts = parts.map((p, i) => this._mkPart(p, imgs[i]))
-        .sort((a, b) => (a.z - b.z) || ((so[a.name.split('_')[2]] || 0) - (so[b.name.split('_')[2]] || 0)));
+      this._partSort = (a, b) => (a.z - b.z) || ((so[a.name.split('_')[2]] || 0) - (so[b.name.split('_')[2]] || 0));
+      this.parts = parts.map((p, i) => this._mkPart(p, imgs[i])).sort(this._partSort);
       this.byName = {}; for (const p of this.parts) this.byName[p.name] = p;
+      // SET POSES (2026-12-14, L: "sit_floor and sit_chair for 2.5D Yuki"): rig.pose_sets = {name: {head: [dx, dy],
+      // parts: {partName: {file, x, y, w, h}}, focus?: [x, y]}}. setPose(name) swaps those part plates at runtime (no reload)
+      // and moves the WHOLE head group (head parts + neck) by head [dx, dy] so the animated face sits on the pose plate's
+      // neck. Pose plates are drawn in canvas space with their neck at head.pivot + [dx, dy]. Rigs without pose_sets: no-op.
+      this._url = url; this._bust = bust; this.headOff = [0, 0]; this.poseName = 'stand';
+      this._standParts = {}; this._poseCache = {};
+      if (rig.pose_sets && typeof this.opts.pose === 'string' && rig.pose_sets[this.opts.pose]) {
+        try { await this.setPose(this.opts.pose); } catch (e) { console.warn('[avatar] pose', this.opts.pose, e); }
+      }
       // LIMBS (2026-11-21, opt-in; first user = Floppy, L: "have his hands wave up and down, mostly stay down"): rig.limbs =
       // {partName: {up: signed radians of a full raise, pivot?: [x, y]}} (pivot defaults to the part's own pivot, rig pixels).
       // A limb part rotates about its pivot by its current angle, then rides the BODY transform (breath, sway, cut blend).
@@ -252,6 +263,44 @@
     // ---------- public API ----------
     setExpression(name, intensity) { if (EXPRESSIONS[name]) this.exprTarget = name; if (intensity != null) this.exprIntensity = clamp(intensity, 0, 1); }
     get expressions() { return Object.keys(EXPRESSIONS); }
+    get poseSets() { return ['stand'].concat(Object.keys((this.rig && this.rig.pose_sets) || {}).filter(k => k !== 'stand')); }
+    async setPose(name) {   // -> true if the pose is now shown; unknown name -> false (nothing changes)
+      const sets = (this.rig && this.rig.pose_sets) || {};
+      const nm = !name || name === 'stand' ? 'stand' : name;
+      const def = nm === 'stand' ? (sets.stand || {}) : sets[nm];
+      if (!def || !this.gl) return false;
+      const want = def.parts || {}, swap = {};
+      for (const pn in want) {
+        if (!this.byName[pn] || !want[pn] || !want[pn].file) continue;
+        if (!this._poseCache[nm]) this._poseCache[nm] = {};
+        if (!this._poseCache[nm][pn]) {
+          const base = this._standParts[pn] || this.byName[pn];
+          const spec = { ...base, ...want[pn], posePlate: true };   // drawn in pose space (neck at pivot + head offset)
+          ['tex', 'rest', 'uv', 'z', 'pos', 'vb', 'ub', 'ib', 'count', 'limb'].forEach(k => { delete spec[k]; });
+          const img = await loadImg(this._bust(await this._url(spec.file)));
+          if (!this.gl) return false;                         // destroyed while loading
+          this._poseCache[nm][pn] = this._mkPart(spec, img);
+        }
+        swap[pn] = this._poseCache[nm][pn];
+      }
+      // every part another pose swapped goes back to its stand plate unless this pose has its own
+      for (const pn in this._standParts) if (!swap[pn]) swap[pn] = this._standParts[pn];
+      for (const pn in swap) {
+        const cur = this.byName[pn], nx = swap[pn];
+        if (cur === nx) continue;
+        if (!this._standParts[pn]) this._standParts[pn] = cur;
+        if (cur.limb) nx.limb = cur.limb;
+        const i = this.parts.indexOf(cur); if (i >= 0) this.parts[i] = nx;
+        this.byName[pn] = nx;
+      }
+      this.parts.sort(this._partSort);
+      for (const pn in this._standParts) if (this.byName[pn] === this._standParts[pn]) delete this._standParts[pn];
+      const h = Array.isArray(def.head) ? def.head : [0, 0];
+      this.headOff = [(+h[0] || 0), (+h[1] || 0)];
+      this.poseFocus = Array.isArray(def.focus) ? def.focus : null;
+      this.poseName = nm;
+      return true;
+    }
     setHead(h) { this.manual = h ? { yaw: h.yaw || 0, pitch: h.pitch || 0, roll: h.roll || 0 } : null; }
     setViseme(v) { this.manualVis = v; }
     useAnalyser(actx, analyser, el) { this.actx = actx; this.analyser = analyser; this.fbuf = new Float32Array(analyser.frequencyBinCount); this.audioEl = el; }
@@ -270,7 +319,10 @@
     }
     destroy() {
       this.stop(); const gl = this.gl; if (!gl) return;
-      try { for (const p of this.parts || []) { gl.deleteTexture(p.tex); gl.deleteBuffer(p.vb); gl.deleteBuffer(p.ub); gl.deleteBuffer(p.ib); }
+      const all = new Set(this.parts || []);                  // + pose plates not on screen right now
+      for (const nm in this._poseCache || {}) for (const pn in this._poseCache[nm]) all.add(this._poseCache[nm][pn]);
+      for (const pn in this._standParts || {}) all.add(this._standParts[pn]);
+      try { for (const p of all) { gl.deleteTexture(p.tex); gl.deleteBuffer(p.vb); gl.deleteBuffer(p.ub); gl.deleteBuffer(p.ib); }
             const ext = gl.getExtension('WEBGL_lose_context'); if (ext) ext.loseContext(); } catch (e) { }
       this.parts = []; this.gl = null;
     }
@@ -476,6 +528,9 @@
       };
       const BH = this.rig.depth.front_hair || { zScale: 1, zOff: 22 * K };   // hair crossing the cut is front hair: blend at its depth
       const form = P.form, smile = P.smile;
+      // set pose (setPose): everything is computed in stand space, then moved by headOff. Pose plates are drawn with their
+      // neck at pivot + headOff, so they come into stand space first (-headOff) -> the cut seam + breath line up exactly.
+      const HX = this.headOff ? this.headOff[0] : 0, HY = this.headOff ? this.headOff[1] : 0, PP = !!p.posePlate;
       for (let i = 0; i < n; i++) {
         let x = rest[i * 2], y = rest[i * 2 + 1];
         if (p.key === 'bg') {
@@ -483,6 +538,7 @@
           x = cx + (x - cx) * 1.04 - P.yaw * 18 * K - P.sx * 0.3; y = cy + (y - cy) * 1.04 + P.pitch * 10 * K;
           out[i * 2] = x; out[i * 2 + 1] = y; continue;
         }
+        if (PP) { x -= HX; y -= HY; }
         if (p.limb) {                                              // limb: rotate about its pivot, then ride the body below
           const L = p.limb, dx = x - L.px, dy = y - L.py;
           x = L.px + dx * L.c - dy * L.s; y = L.py + dx * L.s + dy * L.c;
@@ -510,7 +566,7 @@
               x = x + (h[0] - x) * wgt; y = y + (h[1] - y) * wgt;
             }
           }
-          out[i * 2] = x; out[i * 2 + 1] = y; continue;
+          out[i * 2] = x + HX; out[i * 2 + 1] = y + HY; continue;
         }
         // ---- local feature deformers (rest space) ----
         if (name === 'face') {   // jaw drop: chin + stubble follow the lower lip down
@@ -559,7 +615,7 @@
         const cr2 = rl === P.roll ? cr : Math.cos(rl * 0.35), sr2 = rl === P.roll ? sr : Math.sin(rl * 0.35);
         const ox = (X2 - piv[0]) * HS, oy = (Y2 - piv[1]) * HS;
         X2 = piv[0] + ox * cr2 - oy * sr2; Y2 = piv[1] + ox * sr2 + oy * cr2;
-        out[i * 2] = X2 + (fb ? 0 : (sx + P.bodyYaw * 14 * K)); out[i * 2 + 1] = Y2 + breathLift;
+        out[i * 2] = X2 + (fb ? 0 : (sx + P.bodyYaw * 14 * K)) + HX; out[i * 2 + 1] = Y2 + breathLift + HY;
       }
     }
 
@@ -571,7 +627,8 @@
       gl.uniform2f(L.uOut, c.width, c.height);
       const sc = Math.max(c.width / this.W, c.height / this.H);           // cover
       let ox = (c.width - this.W * sc) / 2, oy = (c.height - this.H * sc) / 2;
-      const F = this.opts.focus;                                          // keep the face in view when the stage crops
+      const F0 = this.opts.focus, HO = this.headOff || [0, 0];            // keep the face in view when the stage crops
+      const F = this.poseFocus || (F0 ? [F0[0] + HO[0], F0[1] + HO[1]] : null);   // set pose: the face moved by headOff
       if (F) { ox = clamp(c.width / 2 - F[0] * sc, c.width - this.W * sc, 0); oy = clamp(c.height / 2 - F[1] * sc, c.height - this.H * sc, 0); }
       gl.uniform4f(L.uView, sc, sc, ox, oy);
       // eye state crossfade weights

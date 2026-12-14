@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.499"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.500"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -6928,8 +6928,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             let encR; try { encR = await encFields(topic, reply); } catch (_) { encR = { text: '🔒 reply withheld - it could not be encrypted on this device', enc: null, encKey: null }; }   // 🔒 trial 11-19
             await update(pendRef, { ...encR, ...(isErr ? { err: true } : {}), pending: null, ts: Date.now() });
             $('#dc-chat-status').textContent = '';
-            // 1.0.356: what she really started on the server this turn (her change_outfit / generate_picture tools)
+            // 1.0.356: what she really started on the server this turn (her change_outfit / change_pose / generate_picture tools)
             try { if (acts && acts.outfit) { cmpNote('changing outfit…', false, 0); cmpPollOutfit(); } } catch (_) {}
+            try { if (acts && acts.pose) { const np = String(acts.pose.pose || 'stand'); CMP.cfg.pose = np; if (DC.uid) set(ref(database, `${DC.uid}/chat/bot/pose`), np).catch(() => {}); if (acts.pose.ready && CMP.av && CMP.av.setPose) CMP.av.setPose(np); else if (acts.pose.job) { cmpNote('changing pose…', false, 0); cmpPollOutfit(); } } } catch (_) {}
             try { if (acts && acts.picture && acts.picture.scene && window.__dcCmpPic) window.__dcCmpPic.run('img', String(acts.picture.scene), tpc, turns, { quiet: true, thing: acts.picture.of_you === false, ask: prompt }).catch(() => {}); } catch (_) {}
         }
         // ---- COMPANION EXTRA (2026-11-21, L: "retire the online chat, take all those capabilities and bring them into the console
@@ -6999,7 +7000,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         }
         function cmpLoadEngine2d() {
             if (window.Live2DAvatar) return Promise.resolve();
-            return CMP.eng2d || (CMP.eng2d = new Promise((res, rej) => { const s = document.createElement('script'); s.src = CMP_DIR + 'avatar.js?v=20261128a'; s.onload = res; s.onerror = () => { CMP.eng2d = null; rej(new Error('avatar engine did not load')); }; document.head.appendChild(s); }));
+            return CMP.eng2d || (CMP.eng2d = new Promise((res, rej) => { const s = document.createElement('script'); s.src = CMP_DIR + 'avatar.js?v=20261214p'; s.onload = res; s.onerror = () => { CMP.eng2d = null; rej(new Error('avatar engine did not load')); }; document.head.appendChild(s); }));
         }
         function cmpStorageResolver(key) {
             const made = [];
@@ -7040,11 +7041,12 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     await cmpLoadEngine2d();
                     if (CMP.loadId !== my) return;
                     // 1x (1024x2048) everywhere + WebGL 2 mipmaps in avatar.js (L 2026-11-27)
-                    av = await window.Live2DAvatar.create(cv, { base: def.base, resolve, seed: 61, focus: def.focus || [560, 520], noBg: true, rigFile: 'rig.json' });
+                    av = await window.Live2DAvatar.create(cv, { base: def.base, resolve, seed: 61, focus: def.focus || [560, 520], noBg: true, rigFile: 'rig.json', pose: CMP.cfg.pose || 'stand' });
                 }
                 if (resolve) resolve.free();
                 if (CMP.loadId !== my) { av.destroy(); return; }
                 CMP.av = av;
+                if (av.setPose && CMP.cfg.pose && av.poseName !== CMP.cfg.pose) av.setPose(CMP.cfg.pose).catch(() => {});
                 pane.classList.toggle('fullbody', !!(av.rig && av.rig.fullbody));
                 const fl = pane.querySelector('.dc-av-float'); if (fl) fl.style.aspectRatio = av.W + ' / ' + av.H;
                 cmpFit(); cmpLoadXf(); cmpLoadView();
@@ -7071,6 +7073,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (!cmpActive()) { if (CMP.key || !($('#dc-av') || {}).hidden) cmpDrop(); return; }
             const want = cmpWantKey(CMP.cfg);
             if (want !== CMP.key) cmpLoad(want);
+            else if (CMP.av && CMP.av.setPose) { const wp = CMP.cfg.pose || 'stand'; if (CMP.av.poseName !== wp) CMP.av.setPose(wp).catch(() => {}); }
         }
         window.__dcCmpSync = cmpSync;
         // ---- voice: one <audio> + analyser for the mouth, unlocked inside a tap (iOS); Kokoro in the avatar's voice, device voice as fallback ----
@@ -7473,7 +7476,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             CMP.outfitT = setTimeout(async () => {
                 let s = {}; try { const tok = await (await cmpFb()).auth.currentUser?.getIdToken(); s = await (await fetch('https://api.luissolutions.us/avatar-outfit/status', { headers: { 'X-Firebase-Token': tok } })).json(); } catch (_) { cmpPollOutfit(); return; }
                 if (s.state === 'generating' || s.state === 'extracting') { cmpNote('changing outfit…', false, 0); cmpPollOutfit(); return; }
-                if (s.state === 'done') { cmpNote('new outfit: ' + (s.outfit || ''), false, 8000); if (CMP.key && (cmpDef(CMP.key) || {}).storage) cmpLoad(CMP.key); }
+                if (s.state === 'done') { if (s.pose) { CMP.cfg.pose = s.pose; if (DC.uid) set(ref(database, `${DC.uid}/chat/bot/pose`), s.pose).catch(() => {}); } cmpNote(s.pose ? ('pose: ' + s.pose) : ('new outfit: ' + (s.outfit || '')), false, 8000); if (CMP.key && (cmpDef(CMP.key) || {}).storage) cmpLoad(CMP.key); }
                 else if (s.state === 'failed') cmpNote('outfit change failed - outfit unchanged', true, 10000);
                 else if (s.state === 'unchanged') cmpNote('outfit: ' + (s.note || 'no change'), false, 6000); else cmpNote('');
             }, 4000);
@@ -7696,7 +7699,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 if (unCfg) { unCfg(); unCfg = null; }
                 if (CMP.flag) {
                     await cmpListAcct();
-                    const keys = ['avatarOn', 'voiceOn', 'avatarStyle', 'avatar', 'avatar3d', 'ctx'];   // ctx (1.0.356): 2 = server-built Yuki
+                    const keys = ['avatarOn', 'voiceOn', 'avatarStyle', 'avatar', 'avatar3d', 'ctx', 'pose'];   // ctx (1.0.356): 2 = server-built Yuki
                     const offs = keys.map(k => onValue(ref(database, `${DC.uid}/chat/bot/${k}`), v => { CMP.cfg[k] = v.val(); cmpFillPanel(); cmpSync(); }, () => {}));
                     unCfg = () => offs.forEach(f => { try { f(); } catch (_) {} });
                 } else CMP.cfg = {};
@@ -7706,7 +7709,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const ts = $('#dc-chat-target'); if (ts) ts.addEventListener('change', () => cmpSync());
             addEventListener('dc-topic', () => cmpSync()); addEventListener('dc-tabmodels', () => cmpSync());   // 1.0.292 bot tab
         })(0);
-        window.__dcCmp = { state: () => ({ flag: CMP.flag, active: cmpActive(), key: CMP.key, loaded: !!CMP.av, cfg: Object.assign({}, CMP.cfg), acct2d: CMP.acct2d.slice(), acct3d: CMP.acct3d.slice(), front: CMP.front }), say: (t, mood) => cmpSay(t, mood), stop: () => cmpStopSpeaking(), flagReset: () => { CMP.needReset = true; }, front: on => cmpSetFront(on), preview: o => { Object.assign(CMP.cfg, o || {}); cmpSync(); } };   // test hooks (preview = change the settings on this page only, saves nothing)
+        window.__dcCmp = { state: () => ({ flag: CMP.flag, active: cmpActive(), key: CMP.key, loaded: !!CMP.av, pose: CMP.av ? CMP.av.poseName : null, cfg: Object.assign({}, CMP.cfg), acct2d: CMP.acct2d.slice(), acct3d: CMP.acct3d.slice(), front: CMP.front }), say: (t, mood) => cmpSay(t, mood), stop: () => cmpStopSpeaking(), flagReset: () => { CMP.needReset = true; }, front: on => cmpSetFront(on), setPose: p => CMP.av && CMP.av.setPose ? CMP.av.setPose(p) : Promise.resolve(false), preview: o => { Object.assign(CMP.cfg, o || {}); cmpSync(); } };   // test hooks (preview = change the settings on this page only, saves nothing)
         // ---- OFFLINE OUTBOX (2026-09-19, L) -------------------------------------------
         // Firebase holds writes while the page lives, but a reload or a closed tab drops them.
         // On a phone that is the normal case. So: when the browser says we are offline, the

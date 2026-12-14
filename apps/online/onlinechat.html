@@ -4,7 +4,7 @@
 <head>
   <script>(function(){try{if(localStorage.getItem("ss-theme")==="light")document.documentElement.classList.add("light");var c=localStorage.getItem("oc-colors");if(c==="burgundy"||c==="gray")document.documentElement.classList.add("c-"+c)}catch(e){}})();</script>  <!-- saved light/dark + colour set (1.6.0) before first paint (2026-10-01) -->
     <meta charset="UTF-8">
-    <meta name="version" content="1.6.31">
+    <meta name="version" content="1.6.32">
     <title>Live Chat</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <!-- 1.6.x PWA (like the console): Safari share -> Add to Home Screen opens full screen -->
@@ -1031,7 +1031,7 @@
     </div>
 
     <script>window.LINKS_ASIDE_HREF = 'https://luissolutions.us/apps/online/onlinelinks.html';</script>
-    <script src="avatar/avatar.js?v=20261128a"></script>
+    <script src="avatar/avatar.js?v=20261214p"></script>
     <script type="module" src="../assets/js/auth.js"></script>
     <script src="../assets/js/links-aside.js" charset="utf-8" defer></script>
     <script type="module">
@@ -1879,6 +1879,13 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
 
                 if (acts && acts.outfit) {
                     try { outfitNote('changing outfit\u2026'); pollOutfitJob(); } catch { }
+                }
+                if (acts && acts.pose) {
+                    const np = String(acts.pose.pose || 'stand');
+                    VS.pose = np;
+                    if (currentUser) set(ref(database, `${currentUser.uid}/chat/bot/pose`), np).catch(() => { });
+                    if (acts.pose.ready && VS.av && VS.av.setPose) VS.av.setPose(np);
+                    else if (acts.pose.job) { try { outfitNote('changing pose\u2026'); pollOutfitJob(); } catch { } }
                 }
                 if (acts && acts.picture && acts.picture.scene) {
                     botTyping.textContent = BOT_NAME + ' drawing...';
@@ -3482,12 +3489,13 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
                     av = await A3.create(cv, o3);
                     avStage.classList.remove('empty');
                 } else {   // 2x desktop / 1.5x phone / 1x weak devices (RES); a rig without hi-res files falls back to rig.json
-                    try { av = await window.Live2DAvatar.create(cv, { base: def.base, resolve, seed: 61, focus: def.focus || [560, 520], noBg: true, rigFile: RES.file }); }
-                    catch (e1) { if (RES.file === 'rig.json') throw e1; av = await window.Live2DAvatar.create(cv, { base: def.base, resolve, seed: 61, focus: def.focus || [560, 520], noBg: true }); }
+                    try { av = await window.Live2DAvatar.create(cv, { base: def.base, resolve, seed: 61, focus: def.focus || [560, 520], noBg: true, rigFile: RES.file, pose: VS.pose || 'stand' }); }
+                    catch (e1) { if (RES.file === 'rig.json') throw e1; av = await window.Live2DAvatar.create(cv, { base: def.base, resolve, seed: 61, focus: def.focus || [560, 520], noBg: true, pose: VS.pose || 'stand' }); }
                 }
                 if (resolve) resolve.free();                               // textures are on the GPU now
                 if (VS.loadId !== myLoad) { av.destroy(); return; }       // picked another one meanwhile
                 VS.av = av;
+                if (av.setPose && VS.pose && av.poseName !== VS.pose) av.setPose(VS.pose).catch(() => { });
                 const full = !!(av.rig && av.rig.fullbody);              // full-body rig -> fit-height layout
                 avPane.classList.toggle('fullbody', full); mainEl.classList.toggle('fb', full);
                 document.querySelector('.av-float').style.aspectRatio = av.W + ' / ' + av.H;
@@ -3691,7 +3699,13 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
             let key = DEFAULT_AVATAR;      // signed out = the 2.5D default
             if (user) {
                 const val = async p => { try { const s = await get(ref(database, `${user.uid}/chat/bot/${p}`)); return s.exists() ? s.val() : null; } catch { return null; } };
-                const [k2, k3, style] = await Promise.all([val('avatar'), val('avatar3d'), val('avatarStyle')]);
+                const [k2, k3, style, poseVal] = await Promise.all([val('avatar'), val('avatar3d'), val('avatarStyle'), val('pose')]);
+                VS.pose = typeof poseVal === 'string' ? poseVal : 'stand';
+                onValue(ref(database, `${user.uid}/chat/bot/pose`), s => {
+                    const p = s.val() || 'stand';
+                    VS.pose = p;
+                    if (VS.av && VS.av.setPose && VS.av.poseName !== p) VS.av.setPose(p).catch(() => { });
+                }, () => { });
                 if (typeof k3 === 'string' && AV_KEY_RE.test(k3) && !AVATARS3D[k3] && !acct3d.includes(k3)) acct3d.push(k3);   // named = listed
                 if (typeof k2 === 'string') notePick(k2);
                 if (typeof k3 === 'string') notePick('3d:' + k3);
@@ -3737,7 +3751,7 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
             outfitTimer = setTimeout(async () => {
                 let st; try { st = (await outfitCall('GET', '/status')).j; } catch { pollOutfitJob(); return; }
                 if (st.state === 'generating' || st.state === 'extracting') { outfitNote('changing outfit\u2026'); pollOutfitJob(); return; }
-                if (st.state === 'done') { outfitNote('new outfit: ' + (st.outfit || ''), false, 8000); if ((avDef(VS.avatarKey) || {}).storage) loadAvatar(VS.avatarKey); }
+                if (st.state === 'done') { if (st.pose) { VS.pose = st.pose; if (currentUser) set(ref(database, `${currentUser.uid}/chat/bot/pose`), st.pose).catch(() => { }); } outfitNote(st.pose ? ('pose: ' + st.pose) : ('new outfit: ' + (st.outfit || '')), false, 8000); if ((avDef(VS.avatarKey) || {}).storage) loadAvatar(VS.avatarKey); }
                 else if (st.state === 'failed') outfitNote('outfit change failed - outfit unchanged', true, 12000);
                 else if (st.state === 'unchanged') outfitNote('outfit: ' + (st.note || 'no change'), false, 6000);   // no clothing in the prompt
                 else outfitNote('');
