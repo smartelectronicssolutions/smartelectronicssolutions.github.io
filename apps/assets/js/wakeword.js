@@ -6,8 +6,8 @@
 
 export const WAKE_KEY = 'dc-hf-wake';
 
-export function isWakeOn() { try { return localStorage.getItem(WAKE_KEY) === 'on'; } catch (_) { return false; } }
-export function setWakeOn(on) { try { if (on) localStorage.setItem(WAKE_KEY, 'on'); else localStorage.removeItem(WAKE_KEY); } catch (_) {} }
+export function isWakeOn() { try { return localStorage.getItem(WAKE_KEY) !== 'off'; } catch (_) { return true; } }
+export function setWakeOn(on) { try { localStorage.setItem(WAKE_KEY, on ? 'on' : 'off'); } catch (_) {} }
 
 // letters, digits, spaces, ' and - only (drops emoji prefixes like "🌸 Nova")
 export function cleanName(raw) { return String(raw || '').replace(/[^\p{L}\p{N} '-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 40); }
