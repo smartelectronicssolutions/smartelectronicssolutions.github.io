@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.491"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.493"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -1038,6 +1038,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         .dc-av-note { position: absolute; left: 50%; bottom: calc(var(--av-bottom, 90px) + 6px); translate: -50% 0; z-index: 5; pointer-events: none; font-size: .74rem; padding: 2px 10px; border-radius: 999px;
             color: var(--text); background: color-mix(in srgb, var(--surface) 88%, transparent); border: 1px solid var(--border); white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; box-shadow: 0 2px 8px var(--dc-shadow); }
         .dc-chat.newest-first .dc-av-note { bottom: auto; top: calc(var(--av-top, 120px) + 6px); }
+        .dc-av[hidden] + .dc-av-note { display: none; }   /* 1.0.492: the pill belongs to the avatar pane - none on other tabs */
         .dc-av-note:empty { display: none; } .dc-av-note.warn { color: var(--dc-amber); }
         @keyframes dcavbob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.8%); } }
         @media (prefers-reduced-motion: reduce) { .dc-av-float { animation: none; } }
@@ -6606,6 +6607,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         const DC_NOW_TAP = { k: '', n: 0, t: 0, goTimer: 0 };
         async function dcPromoteNowJob(jid) {
             if (!jid) return;
+            if (DC.kdaemon && !kdAb('priorityQueue')) { const s0 = $('#dc-chat-status'); if (s0) s0.textContent = '★ moving a message first in line needs a newer daemon on this account'; return; }   // 1.0.492: older daemons run FIFO and never read prioReq
             let maxP = Date.now();
             for (const j of Object.values(DC.pendJob || {})) {
                 const p = Number(j && j.priority) || 0;
@@ -6623,11 +6625,11 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             DC._nowBumpClr = setTimeout(() => { if (DC._nowBumpedJid === jid) { DC._nowBumpedJid = ''; paintNow(); } }, 1600);
             paintNow();
             const st = $('#dc-chat-status');
-            if (st) st.textContent = '★ moved first in line — pausing current work after';
+            if (st) st.textContent = '★ moved first in line';   // the daemon's progress line says whether something pauses for it
             try {
                 await Promise.all([
                     update(ref(database, `${DC.base}/jobs/${jid}`), { priority: maxP, priorityAt: maxP, preemptReq: maxP }),
-                    set(ref(database, `${DC.base}/prioReq`), { jid, priority: maxP, ts: Date.now() })
+                    update(ref(database, `${DC.base}/prioReq`), { [jid]: { priority: maxP, ts: Date.now() } })   // keyed (1.0.492): quick promotions never overwrite each other
                 ]);
             } catch (err) {
                 if (st) st.textContent = '⚠ could not prioritize: ' + (err.message || err);
@@ -6975,6 +6977,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (CMP.av) { try { CMP.av.destroy(); } catch (_) {} CMP.av = null; }
             CMP.key = null; const p = $('#dc-av'); if (p) p.hidden = true;
             const fb = $('#dc-av-front'); if (fb) fb.hidden = true;
+            cmpNote('');   // 1.0.492: a half-done "loading the 3D avatar…" must not wait for the next load
             dcRestoreAmbient();
         }
         async function cmpLoad(key) {
@@ -7873,9 +7876,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const qtext = src.encLocked ? '🔒 message' : String(src.text || '').replace(/\s+/g, ' ').trim().slice(0, 300);
             const qwho = src.who || 'Droplet';
             const sendTopic = turn.topic || '';
-            const sendTab = sendTopic || DC.topic;
-            let target = (!DC.mainSession && botTabOn(sendTab)) ? 'local' : (($('#dc-chat-target') && $('#dc-chat-target').value) || 'droplet');
-            if (target === 'command') target = 'droplet';
+            const sendTab = sendTopic;   // 1.0.492: the bubble's own tab (never ★ Favorites / All)
+            const selT = ($('#dc-chat-target') && $('#dc-chat-target').value) || 'droplet';
+            const target = turn.local ? 'local' : (selT === 'compman' ? 'compman' : 'droplet');   // 1.0.492: the reply goes back to whoever wrote the bubble
             const encOn = tabEncOn(sendTopic), encMode = encModeNow(sendTopic);
             if (encOn && !encSecret(encMode)) { const st = $('#dc-chat-status'); if (st) st.textContent = '⚠ Enter your passphrase first - nothing was sent'; return false; }
             const wantPing = !!($('#dc-chat-ping') && $('#dc-chat-ping').checked);
@@ -7990,7 +7993,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (!pkt && !DC.editKey && ta) { ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true })); const st0 = $('#dc-chat-status'); if (st0 && !st0.textContent) st0.textContent = 'sending…'; }
             const turns = `${DC.base}/chat/turns`;
             try {
-                const editKey = DC.editKey || ''; const editTurn = editKey ? (DC.chatTurns || {})[editKey] : null;
+                const editKey = pkt ? '' : (DC.editKey || ''); const editTurn = editKey ? (DC.chatTurns || {})[editKey] : null;   // 1.0.492: queued sends (reactions, outbox) are never edits - an open edit must not swallow them
                 if (editTurn && raw === String((encShow(editTurn) || editTurn).text || '').trim()) {   // edit with no change: nothing to resend
                     setEditMode(''); send.disabled = false; return; }
                 const tpc = editTurn ? (editTurn.topic ? { topic: editTurn.topic } : {}) : forcedTopic !== undefined ? (forcedTopic ? { topic: forcedTopic } : {}) : (sendTopic ? { topic: sendTopic } : {});   // an edit keeps its turn's topic; else the tab active when Send was pressed (★ view sends untagged)
