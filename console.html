@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.493"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.494"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -3330,18 +3330,23 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         }
         const TTS_URL = 'https://api.luissolutions.us/tts';
         const SILENT_MP3 = 'data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4LjI5LjEwMAAAAAAAAAAAAAAA//tQxAADB8AhSmxhIIEVCSiJrDCQBTcu3UrAIwUdkRgQbFAZC1CQEwTJ9mjRvBA4UOLD8nKVOWfh+UlK3z/177OXrfOdKl7pyn3Xf//WreyTRUoAWgBgkOAGbZHBgG1OF6zM82DWbZaUmMBptgQhGjsyYqc9ae9XFz280948NMBWInljyzsNRFLPWdnZGWrddDsjK1unuSrVN9jJsK8KuQtQCtMBjCEtImISdNKJOopIpBFpNSMbIHCSRpRR5iakjTiyzLhchUUBwCgyKiweBv/7UsQbg8isVNoMPMjAAAA0gAAABEVFGmgqK////9bP/6XCykxBTUUzLjEwMKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
-        // iOS Safari 16.4+: keep audioSession on 'ambient' by default so switching to or tapping the Console mixes with
-        // background video/music instead of pausing it. Only switch to 'playback' / 'play-and-record' while voice/mic/Companion runs.
+        const dcHandsFreeOn = () => !!(window.__dcHF && window.__dcHF.tab !== null && window.__dcHF.tab !== undefined);
+        const dcIsIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+        const dcMixOk = () => dcHandsFreeOn() || !dcIsIOS() || !!navigator.audioSession;
+        // iOS Safari 16.4+: keep audioSession on 'ambient' unless hands-free / mic recording needs 'play-and-record',
+        // so non-hands-free taps, chimes, and spoken replies mix with phone audio instead of turning it off.
         function dcAudioSession(mode) {
             try { if (navigator.audioSession && navigator.audioSession.type !== mode) navigator.audioSession.type = mode; } catch (_) {}
         }
         function dcRestoreAmbient() {
-            try {
-                if (DC.speakingKey) return;
-                if (window.__dcHF && window.__dcHF.tab !== null && window.__dcHF.tab !== undefined) return;
-                if (typeof CMP !== 'undefined' && CMP.speaking) return;   // 1.0.443: only while the companion is speaking a line
-            } catch (_) {}
+            try { if (dcHandsFreeOn()) return; } catch (_) {}
             dcAudioSession('ambient');
+        }
+        function dcClearMedia(a) {
+            if (a) { try { a.pause(); a.removeAttribute('src'); a.load(); } catch (_) {} }
+        }
+        function dcClearMediaSession() {
+            try { if (navigator.mediaSession) { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } } catch (_) {}
         }
         dcAudioSession('ambient');
         document.addEventListener('visibilitychange', () => { if (!document.hidden) dcRestoreAmbient(); });
@@ -3351,17 +3356,17 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         // kept, so the iOS tap-unlock still holds for the next read).
         function clearNowPlaying() {
             DC.pbBusy = false; try { dcPbSync(); } catch (_) {}   // 1.0.345: Stop -> Play when reading ends
-            const a = DC.ttsAudio;
-            if (a) { try { a.pause(); a.removeAttribute('src'); a.load(); } catch (_) {} }
-            try { if (navigator.mediaSession) { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } } catch (_) {}
+            dcClearMedia(DC.ttsAudio);
+            dcClearMediaSession();
             dcRestoreAmbient();
         }
         function ttsEngine() { try { return localStorage.getItem('dc_tts_engine') || 'kokoro'; } catch (_) { return 'kokoro'; } }
         DC.ttsGen = 0;
         async function kokoroSay(chunks, key, onDone, fallback, voice = 'am_michael') {
             const gen = ++DC.ttsGen; DC.speakingKey = key; DC.ttsMode = 'kokoro'; DC.paused = false; DC.pausedAudio = false;
-            // iOS only lets audio start inside a tap: unlock ONE element now (still in the tap) and reuse it for every clip
-            if (!(window.__dcHF && window.__dcHF.tab !== null && window.__dcHF.tab !== undefined)) dcAudioSession('playback');
+            // iOS only lets audio start inside a tap: unlock ONE element now (still in the tap) and reuse it for every clip;
+            // stay in 'ambient' unless hands-free owns the session so phone audio is never turned off.
+            dcRestoreAmbient();
             const a = DC.ttsAudio || (DC.ttsAudio = new Audio());
             try { a.src = SILENT_MP3; a.play().catch(() => {}); } catch (_) {}
             // a few sentences per request: fewer round trips, still starts fast (the service caps a call at 600 chars)
@@ -4643,6 +4648,14 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         function dcBrowserOn(name) { const bb = DC.browserBusy; return !!(bb && bb.at && Date.now() - bb.at < 30000 && (bb.tab || '') === (name || '')); }
         function paintBrowserBusy() { try { document.querySelectorAll('.dc-topic.thinking').forEach(b => b.classList.toggle('browser', dcBrowserOn(b.dataset.name || ''))); } catch (_) { } }
         function dcPulseSync(el) { try { el.style.animationDelay = (-(Date.now() % 1400)) + 'ms'; } catch (_) { } }
+        function dcBuzzCtx() {
+            if (!dcMixOk()) return null;
+            dcRestoreAmbient();
+            const C = window.AudioContext || window.webkitAudioContext; if (!C) return null;
+            const ac = DC.buzzCtx || (DC.buzzCtx = new C());
+            if (ac.state === 'suspended') ac.resume().catch(() => {});
+            return ac;
+        }
         // TWO SOUNDS (1.0.223): allDone = nothing else is still thinking -> the two wood knocks as before ("tok-tok").
         // Others still thinking -> ONE softer, lower knock ("tok"): something landed, more is coming.
         function replyBuzz(allDone) {
@@ -4650,8 +4663,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             try { if (localStorage.getItem('dc-buzz') === 'off') return; } catch (_) { }
             try { if (navigator.vibrate) navigator.vibrate(allDone ? [90, 60, 140] : [60]); } catch (_) { }
             try {
-                const C = window.AudioContext || window.webkitAudioContext; if (!C) return;
-                const ac = DC.buzzCtx || (DC.buzzCtx = new C()); if (ac.state === 'suspended') ac.resume();
+                const ac = dcBuzzCtx(); if (!ac) return;
                 if (allDone) {
                     // ALL DONE (1.0.246, L 2026-11-18 "a brighter two-note chime, not just a second knock"): a clean rising
                     // two-note bell (triangle, G5 -> D6) that cuts through a busy rush - unmistakably different from the dry
@@ -4688,8 +4700,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             try { if (localStorage.getItem('dc-buzz') === 'off') return; } catch (_) { }
             try { if (navigator.vibrate) navigator.vibrate([40, 40, 40, 40, 40]); } catch (_) { }
             try {
-                const C = window.AudioContext || window.webkitAudioContext; if (!C) return;
-                const ac = DC.buzzCtx || (DC.buzzCtx = new C()); if (ac.state === 'suspended') ac.resume();
+                const ac = dcBuzzCtx(); if (!ac) return;
                 const t0 = ac.currentTime + 0.01;
                 const o = ac.createOscillator(), g = ac.createGain();
                 o.type = 'sine'; o.frequency.setValueAtTime(220, t0); o.frequency.linearRampToValueAtTime(247, t0 + 0.5);
@@ -4704,8 +4715,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 });
             } catch (_) { }
         };
-        // unlock chime AudioContext on first tap (only if sounds aren't muted, and stay in 'ambient' so iOS background video keeps playing)
-        document.addEventListener('pointerdown', () => { try { if (localStorage.getItem('dc-buzz') === 'off') return; dcRestoreAmbient(); const C = window.AudioContext || window.webkitAudioContext; if (C && !DC.buzzCtx) DC.buzzCtx = new C(); if (DC.buzzCtx && DC.buzzCtx.state === 'suspended') DC.buzzCtx.resume(); } catch (_) { } }, { once: true, passive: true });
+        // unlock chime AudioContext on first tap (only if sounds aren't muted and iOS mixing is safe, staying in 'ambient')
+        document.addEventListener('pointerdown', () => { try { if (localStorage.getItem('dc-buzz') === 'off') return; dcBuzzCtx(); } catch (_) { } }, { once: true, passive: true });
         // AUTO-PLAY REPLIES (1.0.334, L 2026-11-24: "a checkbox option in settings ... auto play, as long as nothing else is playing,
         // maybe queue if something else is playing. Default is unchecked"). localStorage 'dc_autoplay' = '1', this device only on purpose
         // (not a PREF_KEY: a ticked phone must not make the work laptop start talking). Every reply that lands (any tab, never history -
@@ -4715,7 +4726,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         // 1.0.430 (L: "default for auto play is always off ... only on for that session, refresh resets it to off. Same for hands free"):
         // both live in page memory now, never in storage; the old saved keys are cleared once.
         DC.autoPlay = false; try { localStorage.removeItem('dc_autoplay'); localStorage.removeItem('dc_hf_tabs'); } catch (_) {}
-        function autoPlayOn() { try { if (window.__dcHF && window.__dcHF.tab !== null && window.__dcHF.tab !== undefined) return false;   // 1.0.418: hands-free owns the speaker + mic while it is on (L: "auto talkback from setting interfered")
+        function autoPlayOn() { try { if (dcHandsFreeOn()) return false;   // 1.0.418: hands-free owns the speaker + mic while it is on (L: "auto talkback from setting interfered")
             return DC.autoPlay === true; } catch (_) { return false; } }
         function audioBusy() {
             if (DC.speakingKey) return true;
@@ -4740,7 +4751,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         }
         document.addEventListener('visibilitychange', () => { if (!document.hidden && DC.autoQ.length) autoPlayNext(); });
         // iOS lets audio start only inside a tap: with auto-play on, the first tap anywhere unlocks the one reused voice element
-        document.addEventListener('pointerdown', () => { if (!autoPlayOn()) return; try { const a = DC.ttsAudio || (DC.ttsAudio = new Audio()); if (!a.src) { a.src = SILENT_MP3; a.play().then(() => { if (!DC.speakingKey) clearNowPlaying(); }).catch(() => {}); } } catch (_) {} }, { once: true, passive: true });
+        document.addEventListener('pointerdown', () => { if (!autoPlayOn() || !dcMixOk()) return; try { dcRestoreAmbient(); const a = DC.ttsAudio || (DC.ttsAudio = new Audio()); if (!a.src) { a.src = SILENT_MP3; a.play().then(() => { if (!DC.speakingKey) clearNowPlaying(); }).catch(() => {}); } } catch (_) {} }, { once: true, passive: true });
         function checkReplyLanded(obj) {
             const done = DC.doneD || (DC.doneD = null);
             const now = new Set(Object.keys(obj || {}).filter(k => obj[k] && obj[k].s === 'D' && !obj[k].pending && obj[k].text));
@@ -5221,10 +5232,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     let stream;
                     dcAudioSession('play-and-record');   // iOS refuses the mic while the session is 'ambient'
                     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-                    catch (e) { status('🎙 microphone: ' + (e.name === 'NotAllowedError' ? 'allow the mic for this site' : (e.message || e))); return; }
+                    catch (e) { status('🎙 microphone: ' + (e.name === 'NotAllowedError' ? 'allow the mic for this site' : (e.message || e))); dcRestoreAmbient(); return; }
                     const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'].find(m => MediaRecorder.isTypeSupported(m)) || '';
                     chunks = []; t0 = Date.now();
-                    try { rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch (e) { status('🎙 recorder: ' + (e.message || e)); stream.getTracks().forEach(t => t.stop()); return; }
+                    try { rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch (e) { status('🎙 recorder: ' + (e.message || e)); stream.getTracks().forEach(t => t.stop()); dcRestoreAmbient(); return; }
                     rec.ondataavailable = ev => { if (ev.data && ev.data.size) chunks.push(ev.data); };
                     rec.onstop = () => {
                         stream.getTracks().forEach(t => t.stop()); stopUI();
@@ -5325,7 +5336,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 const canRec = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
                 // iPhone / iPad (iPadOS reports as a Mac with touch): Safari's speech recognition asks again on every start and dies once the
                 // page plays audio (L 11-29 iPad test, the 1.0.128 Nabu scar) - so Apple devices use the one-prompt recording path from the start.
-                const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+                const IOS = dcIsIOS();
                 const HF = window.__dcHF = { tab: null, state: 'off', mode: SR && !IOS ? 'speech' : 'record', srFails: 0, rec: null, sr: null, wl: null, gen: 0, waitSince: 0 };
                 let hfTabs = [];   // 1.0.430: hands-free tabs live in page memory - a reload turns them all off
                 const load = () => hfTabs.slice();
@@ -5534,7 +5545,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     attachMeter(myStream);
                     return HF.stream;
                 }
-                function releaseMic() { try { HF.stream && HF.stream.getTracks().forEach(t => t.stop()); } catch (_) {} try { HF.ctx && HF.ctx.close(); } catch (_) {} HF.stream = HF.ctx = HF.an = null; }
+                function releaseMic() { try { HF.stream && HF.stream.getTracks().forEach(t => t.stop()); } catch (_) {} try { HF.ctx && HF.ctx.close(); } catch (_) {} HF.stream = HF.ctx = HF.an = null; if (!dcHandsFreeOn()) dcRestoreAmbient(); }
                 HF.releaseMic = releaseMic;
                 HF.idleRelease = () => { clearTimeout(HF.idleT); HF.idleT = setTimeout(() => { if (HF.tab === null) releaseMic(); }, 5 * 60 * 1000); };   // 1.0.423: not in a hands-free tab for 5 min = mic off
                 // 1.0.431 (L: "if I swipe away and go back, it won't just start working again, I have to turn it off and on"): coming back,
@@ -5700,7 +5711,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     const want = (!DC.remote && DC.topic && DC.topic !== FAV_TAB && HF.isOn(DC.topic)) ? DC.topic : null;
                     // 1.0.423 (L: "stopped working once I went to another tab and then went back"): leaving the tab only stops the recording -
                     // the mic stream + level meter stay open, because iOS will not restart a released meter (AudioContext) without a tap.
-                    if (want !== HF.tab) { if (HF.tab !== null) { closeMic(); clearTapWait(); HF.tab = null; unwake(); show('off', ''); if (want === null) HF.idleRelease(); }
+                    if (want !== HF.tab) { if (HF.tab !== null) { closeMic(); clearTapWait(); micMute(true); HF.tab = null; unwake(); dcRestoreAmbient(); show('off', ''); if (want === null) HF.idleRelease(); }
                         if (want !== null) { HF.tab = want; wake(); thinkCtx(); show('listen', 'starting…'); listen(); } }
                     else if (HF.tab !== null && HF.state === 'wait' && Date.now() - HF.waitSince > 15 * 60 * 1000) listen();   // no reply in 15 min: listen again
                     if (HF.tab !== null && HF.state !== 'speak' && HF.lastReal && Date.now() - HF.lastReal > 30 * 60 * 1000) {   // 1.0.432: 30 min of nothing said = off
@@ -7048,9 +7059,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             CMP.actx = null; CMP.analyser = null; CMP.audio = null; CMP.unlocked = false; CMP.needReset = false;
         }
         function cmpEnsureAudio(fromGesture) {
-            // 1.0.443 (L 2026-11-30 "Yuki tab cancels audio"): no audioSession change here any more. Every tap in the bot tab used to
-            // set 'play-and-record', which stopped the phone's music before she said a word. The unlock below runs in the mixing
-            // ('ambient') mode; cmpSay() takes the audio ('playback') only while a line is spoken and gives it back after.
+            // Stay in 'ambient' unless hands-free is active so Companion taps/voice never turn off phone background audio.
+            if (!dcMixOk()) return;
+            dcRestoreAmbient();
             if (fromGesture && (CMP.needReset || (CMP.actx && (CMP.actx.state === 'interrupted' || CMP.actx.state === 'closed')))) cmpResetAudio();
             if (!CMP.audio) { CMP.audio = new Audio(); CMP.audio.preload = 'auto'; CMP.audio.setAttribute('playsinline', ''); }
             if (!CMP.plainAudio) { CMP.plainAudio = new Audio(); CMP.plainAudio.preload = 'auto'; CMP.plainAudio.setAttribute('playsinline', ''); }
@@ -7065,7 +7076,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 CMP.unlocked = true;
                 for (const a of [CMP.audio, CMP.plainAudio]) {
                     if (!a.paused && a.currentTime > 0 && !a.ended) continue;
-                    a.src = SILENT_MP3; a.play().catch(() => { CMP.unlocked = false; });
+                    a.src = SILENT_MP3; a.play().then(() => {
+                        if (!CMP.speaking && !DC.speakingKey) { dcClearMedia(a); dcClearMediaSession(); }
+                    }).catch(() => { CMP.unlocked = false; });
                 }
             }
         }
@@ -7074,10 +7087,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { if (cmpActive() && CMP.cfg.voiceOn !== false) cmpEnsureAudio(true); }, { passive: true }));
         function cmpStopSpeaking() {
             CMP.gen++;
-            for (const a of [CMP.audio, CMP.plainAudio]) { if (a) { try { a.pause(); } catch (_) {} } }
+            for (const a of [CMP.audio, CMP.plainAudio]) { dcClearMedia(a); }
             const cb = CMP.stopCb; CMP.stopCb = null; if (cb) cb();
             if (CMP.av) { try { CMP.av.endWords(); } catch (_) {} }
-            if (CMP.speaking) { CMP.speaking = false; dcRestoreAmbient(); }   // 1.0.443: the phone's other audio may play again
+            if (CMP.speaking) { CMP.speaking = false; if (!DC.speakingKey) dcClearMediaSession(); dcRestoreAmbient(); }
         }
         function cmpUnstutter(t) {   // SPOKEN text only (the bubble keeps it) - drops stuttered/drawn-out fillers while keeping natural 'oh'/'hmm'/'ah'/'um'
             return String(t || '')
@@ -7248,14 +7261,14 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (!clean || CMP.cfg.voiceOn === false) return;
             cmpEnsureAudio();
             const voice = (cmpDef(CMP.key) || CMP_AV[CMP_DEFAULT]).voice;
-            // 1.0.443: the audio is hers only from here to the end of the line (hands-free keeps its own 'play-and-record')
+            // Stay in 'ambient' unless hands-free owns the session so Companion lines mix instead of stopping phone audio.
             CMP.speaking = true;
-            if (!(window.__dcHF && window.__dcHF.tab !== null && window.__dcHF.tab !== undefined)) dcAudioSession('playback');
+            dcRestoreAmbient();
             try {
                 let ok = await cmpKokoro(clean, gen, voice, delivery, startedAt);
                 if (gen !== CMP.gen) return;
                 if (!ok) await cmpDevice(clean, gen, delivery, startedAt);
-            } finally { if (gen === CMP.gen) { CMP.speaking = false; dcRestoreAmbient(); } }
+            } finally { if (gen === CMP.gen) { CMP.speaking = false; for (const a of [CMP.audio, CMP.plainAudio]) dcClearMedia(a); if (!DC.speakingKey) dcClearMediaSession(); dcRestoreAmbient(); } }
             setTimeout(() => { if (gen === CMP.gen && CMP.av) CMP.av.setExpression('neutral', 1); }, 1800);
         }
         // a NEW finished reply from this account's bot (page Local = brainAI 'local', se-hosted = 'yuki' / persona yuki) in the open tab is
