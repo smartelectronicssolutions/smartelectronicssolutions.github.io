@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.489"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.490"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -677,6 +677,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         .dc-now-list .dc-now-wait { cursor: pointer; }
         .dc-now-list .dc-now-wait:hover span { text-decoration: underline; }
         .dc-now .dc-now-list div { display: flex; gap: 6px; align-items: center; min-width: 0; }
+        .dc-now .dc-now-list .dc-now-go { touch-action: manipulation; border-radius: var(--dc-r-sm); padding: 1px 4px; -webkit-tap-highlight-color: transparent; transition: background .15s; }
+        .dc-now .dc-now-list .dc-now-go:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+        .dc-now .dc-now-list .dc-now-go.prio .dc-now-n { color: var(--dc-purple); opacity: 1; font-weight: 600; }
+        .dc-now .dc-now-list .dc-now-go.bumped { background: color-mix(in srgb, var(--dc-purple) 18%, transparent); }
         .dc-now .dc-now-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         /* 1.0.361 (L 11-26 "add a number to the end ... a spinning wheel to the ones that are processing"): row number at the
            right end + a CSS ring on running rows. Reduced motion = a still ring. */
@@ -6551,8 +6555,12 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const turns = DC.chatTurns || {};
             const jobs = Object.entries(DC.pendJob || {}).map(([k, j]) => ({ k, j, t: turns[k] || {} }))
                 .filter(x => x.j && turns[x.k] && turns[x.k].pending && (x.j.status === 'running' || x.j.status === 'queued' || !x.j.status));
-            const run = jobs.filter(x => x.j.startedAt).sort((a, b) => a.j.startedAt - b.j.startedAt);
-            const que = jobs.filter(x => !x.j.startedAt);
+            const isWait = x => !x.j.startedAt || x.j.status === 'queued' || !!x.j.waitingInLine
+                || /^(?:waiting in line\b|⏸\s*(?:held|paused))/i.test(String(x.j.progress || ''));
+            const run = jobs.filter(x => !isWait(x)).sort((a, b) => (a.j.startedAt || 0) - (b.j.startedAt || 0));
+            const que = jobs.filter(isWait).sort((a, b) => (Number(b.j.priority) || 0) - (Number(a.j.priority) || 0)
+                || (a.j.createdAt || a.t.ts || 0) - (b.j.createdAt || b.t.ts || 0)
+                || String(a.k).localeCompare(String(b.k)));
             const wait = Object.entries(DC.waiting || {}).sort((a, b) => (a[1].since || 0) - (b[1].since || 0));
             if (!run.length && !que.length && !wait.length) { el.hidden = true; el.classList.remove('open'); return; }
             const head = x => { let w = x.j.rough || x.j.enhanced || ''; if (encIsBlob(w)) { const o = encPeek(w, x.j.encKey || 'uid'); w = o === null ? '\u{1F512} message' : o; }   // enc-all: never a blob on the strip
@@ -6564,6 +6572,11 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             ].filter(Boolean).join('  ·  ');
             const open = el.classList.contains('open');
             const tokCol = (x, fb) => typeof x.j.tokens === 'number' ? fmtTok(x.j.tokens) + ' tok' : fb;   // live reply tokens in the right-hand slot (L 2026-12-10, moved from inline thinking bubble)
+            const qLabel = (x, i) => {
+                const p = Number(x.j.priority) || 0, paused = /^⏸\s*paused/i.test(String(x.j.progress || ''));
+                if (p > 0) return i === 0 ? '★ #1' : (paused ? '⏸ next' : '★ prio');
+                return paused ? '⏸ paused' : 'queued';
+            };
             // Keep the header button + list container persistent so live onValue / 5s repaints never detach .dc-now-line mid-tap.
             if (!el.firstElementChild || !el.querySelector('.dc-now-txt')) {
                 el.innerHTML = '<button type="button" class="dc-now-line" aria-expanded="false"><span class="dc-now-txt"></span><span class="dc-now-chev" aria-hidden="true">▸</span></button><div class="dc-now-list" hidden></div>';
@@ -6574,8 +6587,12 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             btn.setAttribute('aria-expanded', open ? 'true' : 'false');
             btn.title = open ? 'tap to collapse' : 'tap to expand';
             if (open) {
-                const listHtml = run.map(x => `<div class="dc-now-go" data-topic="${esc(x.t.topic || '')}" title="go to this tab" style="cursor:pointer"><i class="dc-spin" aria-label="working"></i> <span>${esc(head(x))}</span><b class="dc-now-n">${esc(tokCol(x, '—'))}</b></div>`).join('') +
-                    que.map(x => `<div class="dc-now-go" data-topic="${esc(x.t.topic || '')}" title="go to this tab" style="cursor:pointer">⏳ <span>${esc(head(x))}</span><b class="dc-now-n">${esc(tokCol(x, 'queued'))}</b></div>`).join('') +
+                const listHtml = run.map(x => `<div class="dc-now-go" data-state="run" data-jid="${esc(x.t.jobId || '')}" data-topic="${esc(x.t.topic || '')}" title="tap to go to this tab" style="cursor:pointer"><i class="dc-spin" aria-label="working"></i> <span>${esc(head(x))}</span><b class="dc-now-n">${esc(tokCol(x, '—'))}</b></div>`).join('') +
+                    que.map((x, i) => {
+                        const jid = x.t.jobId || '', p = Number(x.j.priority) || 0;
+                        const cls = 'dc-now-go' + (p > 0 ? ' prio' : '') + (jid && DC._nowBumpedJid === jid ? ' bumped' : '');
+                        return `<div class="${cls}" data-state="que" data-jid="${esc(jid)}" data-topic="${esc(x.t.topic || '')}" title="tap to go to tab · triple-tap to move first in line" style="cursor:pointer">⏳ <span>${esc(head(x))}</span><b class="dc-now-n">${esc(qLabel(x, i))}</b></div>`;
+                    }).join('') +
                     wait.map(([k, w]) => `<div class="dc-now-wait" data-k="${esc(k)}" title="tap to answer it"><span>🙋 ${w.tab ? esc(w.tab) + ': ' : ''}${esc(w.text || '')}</span><button type="button" class="dc-now-done" data-k="${esc(k)}" title="done, drop it">✓</button></div>`).join('');
                 if (el.dataset.listSig !== listHtml) { listEl.innerHTML = listHtml; el.dataset.listSig = listHtml; }
                 listEl.hidden = false;
@@ -6583,6 +6600,36 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 listEl.hidden = true;
             }
             el.hidden = false;
+        }
+        const DC_NOW_TAP = { k: '', n: 0, t: 0, goTimer: 0 };
+        async function dcPromoteNowJob(jid) {
+            if (!jid) return;
+            let maxP = Date.now();
+            for (const j of Object.values(DC.pendJob || {})) {
+                const p = Number(j && j.priority) || 0;
+                if (p >= maxP) maxP = p + 10;
+            }
+            for (const [k, t] of Object.entries(DC.chatTurns || {})) {
+                if (t && t.jobId === jid && DC.pendJob && DC.pendJob[k]) {
+                    DC.pendJob[k].priority = maxP;
+                    DC.pendJob[k].priorityAt = maxP;
+                    DC.pendJob[k].waitingInLine = true;
+                }
+            }
+            DC._nowBumpedJid = jid;
+            clearTimeout(DC._nowBumpClr);
+            DC._nowBumpClr = setTimeout(() => { if (DC._nowBumpedJid === jid) { DC._nowBumpedJid = ''; paintNow(); } }, 1600);
+            paintNow();
+            const st = $('#dc-chat-status');
+            if (st) st.textContent = '★ moved first in line — pausing current work after';
+            try {
+                await Promise.all([
+                    update(ref(database, `${DC.base}/jobs/${jid}`), { priority: maxP, priorityAt: maxP, preemptReq: maxP }),
+                    set(ref(database, `${DC.base}/prioReq`), { jid, priority: maxP, ts: Date.now() })
+                ]);
+            } catch (err) {
+                if (st) st.textContent = '⚠ could not prioritize: ' + (err.message || err);
+            }
         }
         document.addEventListener('click', e => {
             const d = e.target.closest('.dc-now-done');
@@ -6594,9 +6641,27 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 if (ta) { const q = `re: ${String(it.text || '').slice(0, 90)}` + '\n'; if (!ta.value.includes(q.trim())) ta.value = q + ta.value; ta.dispatchEvent(new Event('input', { bubbles: true })); ta.focus(); }
                 return;
             }
-            // tap a running / queued line (the gear or its text) = go to that tab (L 2026-11-19); '' = the main tab
+            // tap a running / queued line = go to that tab; triple-tap a queued line = move first in line + pause current behind it
             const g = e.target.closest('.dc-now-go');
-            if (g) { e.stopPropagation(); if ((DC.topic || '') !== (g.dataset.topic || '')) setTopic(g.dataset.topic || ''); return; }
+            if (g) {
+                e.stopPropagation();
+                const jid = g.dataset.jid || '', topic = g.dataset.topic || '', state = g.dataset.state || '';
+                const key = jid || ('t:' + topic), now = Date.now();
+                if (DC_NOW_TAP.k === key && now - DC_NOW_TAP.t < 650) DC_NOW_TAP.n++;
+                else { DC_NOW_TAP.k = key; DC_NOW_TAP.n = 1; }
+                DC_NOW_TAP.t = now;
+                if (DC_NOW_TAP.goTimer) { clearTimeout(DC_NOW_TAP.goTimer); DC_NOW_TAP.goTimer = 0; }
+                if (DC_NOW_TAP.n >= 3) {
+                    DC_NOW_TAP.n = 0; DC_NOW_TAP.k = '';
+                    if (state === 'que' && jid) dcPromoteNowJob(jid);
+                    else if (state === 'run') { const st = $('#dc-chat-status'); if (st) st.textContent = '⚙ already running — triple-tap a queued item to promote it'; }
+                    return;
+                }
+                if ((DC.topic || '') !== topic) {
+                    DC_NOW_TAP.goTimer = setTimeout(() => { DC_NOW_TAP.goTimer = 0; if ((DC.topic || '') !== topic) setTopic(topic); }, 260);
+                }
+                return;
+            }
             if (e.target.closest('.dc-now-list')) return;   // other lines: nothing to do, don't collapse
             const n = e.target.closest('#dc-now'); if (n) { n.classList.toggle('open'); paintNow(); }
         });
