@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.495"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.496"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -3329,16 +3329,19 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         }
         const TTS_URL = 'https://api.luissolutions.us/tts';
         const SILENT_MP3 = 'data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4LjI5LjEwMAAAAAAAAAAAAAAA//tQxAADB8AhSmxhIIEVCSiJrDCQBTcu3UrAIwUdkRgQbFAZC1CQEwTJ9mjRvBA4UOLD8nKVOWfh+UlK3z/177OXrfOdKl7pyn3Xf//WreyTRUoAWgBgkOAGbZHBgG1OF6zM82DWbZaUmMBptgQhGjsyYqc9ae9XFz280948NMBWInljyzsNRFLPWdnZGWrddDsjK1unuSrVN9jJsK8KuQtQCtMBjCEtImISdNKJOopIpBFpNSMbIHCSRpRR5iakjTiyzLhchUUBwCgyKiweBv/7UsQbg8isVNoMPMjAAAA0gAAABEVFGmgqK////9bP/6XCykxBTUUzLjEwMKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
+        const dcHandsFreeStreamLive = () => { const st = window.__dcHF && window.__dcHF.stream; return !!(st && st.getAudioTracks().some(t => t.readyState === 'live')); };
         const dcHandsFreeOn = () => !!(window.__dcHF && window.__dcHF.tab !== null && window.__dcHF.tab !== undefined);
         const dcIsIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
         const dcMixOk = () => dcHandsFreeOn() || !dcIsIOS() || !!navigator.audioSession;
-        // iOS Safari 16.4+: keep audioSession on 'ambient' unless hands-free / mic recording needs 'play-and-record',
+        // iOS Safari 16.4+: keep audioSession on 'ambient' unless hands-free / live mic stream needs 'play-and-record',
         // so non-hands-free taps, chimes, and spoken replies mix with phone audio instead of turning it off.
         function dcAudioSession(mode) {
             try { if (navigator.audioSession && navigator.audioSession.type !== mode) navigator.audioSession.type = mode; } catch (_) {}
         }
         function dcRestoreAmbient() {
-            try { if (dcHandsFreeOn()) return; } catch (_) {}
+            // Never flip iOS audioSession to 'ambient' while a hands-free mic stream is held open,
+            // or WebKit severs the hardware capture route while readyState still reports 'live'.
+            try { if (dcHandsFreeOn() || dcHandsFreeStreamLive()) return; } catch (_) {}
             dcAudioSession('ambient');
         }
         function dcClearMedia(a) {
@@ -5473,6 +5476,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 function listen() {
                     if (HF.tab === null || DC.topic !== HF.tab || document.hidden) return;
                     if (HF.muteUntil && Date.now() < HF.muteUntil) return;      // 1.0.432: muted on request
+                    clearTimeout(HF.idleT);
                     clearTapWait();
                     micMute(false);
                     closeMic(); const g = HF.gen;
@@ -5544,9 +5548,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     attachMeter(myStream);
                     return HF.stream;
                 }
-                function releaseMic() { try { HF.stream && HF.stream.getTracks().forEach(t => t.stop()); } catch (_) {} try { HF.ctx && HF.ctx.close(); } catch (_) {} HF.stream = HF.ctx = HF.an = null; if (!dcHandsFreeOn()) dcRestoreAmbient(); }
+                function releaseMic() { clearTimeout(HF.idleT); try { HF.stream && HF.stream.getTracks().forEach(t => t.stop()); } catch (_) {} try { HF.ctx && HF.ctx.close(); } catch (_) {} HF.stream = HF.ctx = HF.an = null; if (!dcHandsFreeOn()) dcRestoreAmbient(); }
                 HF.releaseMic = releaseMic;
-                HF.idleRelease = () => { clearTimeout(HF.idleT); HF.idleT = setTimeout(() => { if (HF.tab === null) releaseMic(); }, 5 * 60 * 1000); };   // 1.0.423: not in a hands-free tab for 5 min = mic off
+                HF.idleRelease = () => { clearTimeout(HF.idleT); HF.idleT = setTimeout(() => { if (HF.tab === null) releaseMic(); }, 15 * 1000); };   // brief tab-switch grace keeps the iOS stream warm, then releases mic + restores ambient
                 // 1.0.431 (L: "if I swipe away and go back, it won't just start working again, I have to turn it off and on"): coming back,
                 // iOS may refuse or stall the mic / meter until a tap - that used to end hands-free or hang silently. Now: try on its own,
                 // and if iOS wants a tap, ONE tap anywhere resumes it (hands-free stays on, distinct amber dashed ring).
@@ -5612,9 +5616,18 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                         toText(g, new Blob(chunks, { type }), type, secs, ext); };
                     const an = HF.an;
                     if (an) {
-                        const buf = new Float32Array(an.fftSize); let floor = 0.01, quietSince = 0, loudMs = 0, calN = 0;
+                        const buf = new Float32Array(an.fftSize); let floor = 0.01, quietSince = 0, loudMs = 0, calN = 0, zeroN = 0;
                         timer = setInterval(() => {
                             an.getFloatTimeDomainData(buf); let sum = 0; for (const v of buf) sum += v * v; const rms = Math.sqrt(sum / buf.length), el = Date.now() - t0;
+                            if (rms === 0) {
+                                zeroN++;
+                                if (zeroN >= 25) {   // 2.5 s of bit-exact digital zero = OS/iOS dropped the cached mic route
+                                    clearInterval(timer); rec._drop = true; try { if (rec.state === 'recording') rec.stop(); } catch (_) {}
+                                    releaseMic();
+                                    if (!HF._zeroReopen) { HF._zeroReopen = true; listen(); } else { HF._zeroReopen = false; armTap(); }
+                                    return;
+                                }
+                            } else { zeroN = 0; HF._zeroReopen = false; }
                             if (el < 350) { floor = calN++ ? (floor * 0.7 + rms * 0.3) : rms; return; }
                             const thr = Math.max(0.022, Math.min(0.12, floor * 2.2)), loud = rms > thr;
                             if (!spoke) {
@@ -5697,7 +5710,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     if (!nm) return;
                     const a = load().filter(x => x !== nm); if (on) a.push(nm); save(a);
                     if (on) {   // this runs inside the tap: unlock the voice element (iOS) before anything talks
-                        setPlayRec();
+                        clearTimeout(HF.idleT); setPlayRec();
                         try { const a0 = DC.ttsAudio || (DC.ttsAudio = new Audio()); if (!a0.src) { a0.src = SILENT_MP3; a0.play().catch(() => {}); } } catch (_) {}
                         HF.tab = nm; HF.srFails = 0; HF.lastReal = Date.now(); clearTimeout(HF.muteT); HF.muteUntil = 0; HF.mode = SR && !IOS ? 'speech' : 'record'; wake(); stopSpeak(); listen();
                         status('🎧 hands-free on for # ' + nm + ' - talk, pause to send. "Mute for 10 minutes" to rest the mic, "stop" to end. Off by itself after 30 min of nothing said.');
@@ -5705,20 +5718,30 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     try { renderTopics(); } catch (_) {}
                 }
                 HF.toggle = toggle;
-                // follow the open tab: leaving a hands-free tab pauses it, coming back resumes (iOS may want a tap on the banner first)
-                setInterval(() => {
+                // follow the open tab immediately on swipe/tap as well as on the 1 s poll (keeps stream + audioSession aligned)
+                function syncTopic() {
                     const want = (!DC.remote && DC.topic && DC.topic !== FAV_TAB && HF.isOn(DC.topic)) ? DC.topic : null;
-                    // 1.0.423 (L: "stopped working once I went to another tab and then went back"): leaving the tab only stops the recording -
-                    // the mic stream + level meter stay open, because iOS will not restart a released meter (AudioContext) without a tap.
-                    if (want !== HF.tab) { if (HF.tab !== null) { closeMic(); clearTapWait(); micMute(true); HF.tab = null; unwake(); dcRestoreAmbient(); show('off', ''); if (want === null) HF.idleRelease(); }
-                        if (want !== null) { HF.tab = want; wake(); thinkCtx(); show('listen', 'starting…'); listen(); } }
-                    else if (HF.tab !== null && HF.state === 'wait' && Date.now() - HF.waitSince > 15 * 60 * 1000) listen();   // no reply in 15 min: listen again
+                    if (want !== HF.tab) {
+                        if (HF.tab !== null) { closeMic(); clearTapWait(); micMute(true); HF.tab = null; unwake(); show('off', ''); if (want === null) HF.idleRelease(); }
+                        if (want !== null) { clearTimeout(HF.idleT); HF.tab = want; wake(); thinkCtx(); show('listen', 'starting…'); listen(); }
+                    }
+                }
+                window.addEventListener('dc-topic', syncTopic);
+                setInterval(() => {
+                    syncTopic();
+                    if (HF.tab !== null && HF.state === 'wait' && Date.now() - HF.waitSince > 15 * 60 * 1000) listen();   // no reply in 15 min: listen again
                     if (HF.tab !== null && HF.state !== 'speak' && HF.lastReal && Date.now() - HF.lastReal > 30 * 60 * 1000) {   // 1.0.432: 30 min of nothing said = off
                         const nm0 = HF.tab; toggle(nm0, false); status('🎧 hands-free turned itself off - 30 min with nothing said'); }
                 }, 1000);
                 bar.addEventListener('click', () => { if (HF.tab !== null && HF.state === 'listen' && !HF.sr && !HF.rec) listen(); });
                 const hfBack = () => { if (HF.tab === null) return; HF.backAt = Date.now(); wake(); if (HF.state === 'wait') return; if (HF.state === 'speak' && audioBusy()) return; listen(); };
-                document.addEventListener('visibilitychange', () => { if (HF.tab === null) return; if (document.hidden) { closeMic(); clearTapWait(); HF.releaseMic(); dcAudioSession('ambient'); if (HF.state === 'listen' || HF.state === 'tap') show('listen', '🎧 paused (page hidden)'); } else { setPlayRec(); hfBack(); } });
+                document.addEventListener('visibilitychange', () => {
+                    if (document.hidden) {
+                        if (HF.tab !== null) { closeMic(); clearTapWait(); HF.releaseMic(); if (HF.state === 'listen' || HF.state === 'tap') show('listen', '🎧 paused (page hidden)'); }
+                        else if (HF.stream) HF.releaseMic();
+                        dcAudioSession('ambient');
+                    } else if (HF.tab !== null) { setPlayRec(); hfBack(); }
+                });
                 window.addEventListener('pageshow', e => { if (e.persisted) hfBack(); });   // 1.0.431: iOS back-forward cache restore fires no visibilitychange
             }
             ta.addEventListener('paste', e => { const fs = [...((e.clipboardData && e.clipboardData.files) || [])]; if (!fs.length) return; e.preventDefault(); fs.forEach(addFile); });
