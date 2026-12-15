@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.507"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.508"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -5528,6 +5528,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                         setPlayRec(); stopSpeak();
                         try { const a0 = DC.ttsAudio || (DC.ttsAudio = new Audio()); if (!a0.src) { a0.src = SILENT_MP3; a0.play().catch(() => {}); } } catch (_) {}
                         ensureMeterCtx();
+                        // 1.0.508: the 🎧 tap also unlocks the companion's voice. Since 1.0.506 only Send / avatar taps did, so in a
+                        // companion tab hands-free replies were blocked ("tap the page once") and skipped - Send is never tapped there.
+                        try { window.__dcCmp && window.__dcCmp.unlock && window.__dcCmp.unlock(); } catch (_) {}
                         wake(); listen();
                         status('🎧 hands-free on for # ' + nm + ' - start with “' + hfWakeName() + ', …”, pause to send. It does not listen while it reads. “' + hfWakeName() + ', stop” ends it.');
                     } else if (HF.tab === nm) stopAll('🎧 hands-free off');
@@ -6928,7 +6931,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, e => {
             if (!cmpActive() || CMP.cfg.voiceOn === false) return;
             const t = e.target, el = t && t.closest ? t : null;
-            const want = CMP.wantTap || (ev === 'pointerdown' && el && el.closest('#dc-chat-send, #dc-av'))
+            // 1.0.508: with hands-free on, audio is already in use - any tap unlocks her voice (there is no Send tap in hands-free)
+            const want = CMP.wantTap || (dcHandsFreeOn() && !CMP.unlocked) || (ev === 'pointerdown' && el && el.closest('#dc-chat-send, #dc-av'))
                 || (ev === 'keydown' && e.key === 'Enter' && !e.shiftKey && el && el.id === 'dc-chat-in');
             if (want) { CMP.wantTap = false; cmpEnsureAudio(true); }
         }, { passive: true }));
@@ -7531,7 +7535,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const ts = $('#dc-chat-target'); if (ts) ts.addEventListener('change', () => cmpSync());
             addEventListener('dc-topic', () => cmpSync()); addEventListener('dc-tabmodels', () => cmpSync());   // 1.0.292 bot tab
         })(0);
-        window.__dcCmp = { state: () => ({ flag: CMP.flag, active: cmpActive(), key: CMP.key, loaded: !!CMP.av, pose: CMP.av ? CMP.av.poseName : null, cfg: Object.assign({}, CMP.cfg), acct2d: CMP.acct2d.slice(), acct3d: CMP.acct3d.slice(), front: CMP.front }), say: (t, mood) => cmpSay(t, mood), stop: () => cmpStopSpeaking(), flagReset: () => { CMP.needReset = true; }, front: on => cmpSetFront(on), setPose: p => CMP.av && CMP.av.setPose ? CMP.av.setPose(p) : Promise.resolve(false), preview: o => { Object.assign(CMP.cfg, o || {}); cmpSync(); } };   // test hooks (preview = change the settings on this page only, saves nothing)
+        window.__dcCmp = { state: () => ({ flag: CMP.flag, active: cmpActive(), key: CMP.key, loaded: !!CMP.av, pose: CMP.av ? CMP.av.poseName : null, cfg: Object.assign({}, CMP.cfg), acct2d: CMP.acct2d.slice(), acct3d: CMP.acct3d.slice(), front: CMP.front }), say: (t, mood) => cmpSay(t, mood), stop: () => cmpStopSpeaking(), unlock: () => { if (cmpActive() && CMP.cfg.voiceOn !== false) cmpEnsureAudio(true); }, flagReset: () => { CMP.needReset = true; }, front: on => cmpSetFront(on), setPose: p => CMP.av && CMP.av.setPose ? CMP.av.setPose(p) : Promise.resolve(false), preview: o => { Object.assign(CMP.cfg, o || {}); cmpSync(); } };   // test hooks (preview = change the settings on this page only, saves nothing)
         // ---- OFFLINE OUTBOX (2026-09-19, L) -------------------------------------------
         // Firebase holds writes while the page lives, but a reload or a closed tab drops them.
         // On a phone that is the normal case. So: when the browser says we are offline, the
