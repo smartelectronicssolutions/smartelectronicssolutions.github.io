@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.505"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.506"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -3224,8 +3224,15 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         function dcClearMediaSession() {
             try { if (navigator.mediaSession) { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } } catch (_) {}
         }
-        dcAudioSession('ambient');
-        document.addEventListener('visibilitychange', () => { if (!document.hidden) dcRestoreAmbient(); });
+        // 1.0.506 (L 12-15: "as soon as I open the console app, it cuts out audio"): page open touches NO audio - no audioSession
+        // write, no AudioContext, no play(). Every play path calls dcRestoreAmbient() itself right before it makes sound.
+        document.addEventListener('visibilitychange', () => { try { if (!document.hidden && navigator.audioSession && navigator.audioSession.type !== 'auto') dcRestoreAmbient(); } catch (_) {} });
+        // iOS: audio counts as "in use" only after hands-free, a Play / auto-play tap, or a Companion voice unlock. Until then nothing
+        // may create an AudioContext (that is what stopped L's music). Other platforms: always true (no background-audio clash).
+        function dcAudioArmed() {
+            if (!dcIsIOS() || dcHandsFreeOn() || DC.ttsAudio) return true;
+            try { return !!(CMP && CMP.unlocked); } catch (_) { return false; }
+        }
         // 1.0.130 (2026-11-06, L: "Droplet has a play bar in my notifications"): the reused voice <audio> kept its last
         // clip loaded after reading, so iOS left a "Droplet" Now Playing card in Notification Center / lock screen.
         // Unload the element + clear the media session whenever reading finishes or is stopped (the element itself is
@@ -4443,6 +4450,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         function dcPulseSync(el) { try { el.style.animationDelay = (-(Date.now() % 1400)) + 'ms'; } catch (_) { } }
         function dcBuzzCtx() {
             if (!dcMixOk()) return null;
+            if (!DC.buzzCtx && !dcAudioArmed()) return null;   // 1.0.506: no chime context until audio is in use (iOS); vibrate still runs
             dcRestoreAmbient();
             const C = window.AudioContext || window.webkitAudioContext; if (!C) return null;
             const ac = DC.buzzCtx || (DC.buzzCtx = new C());
@@ -4508,8 +4516,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 });
             } catch (_) { }
         };
-        // unlock chime AudioContext on first tap (only if sounds aren't muted and iOS mixing is safe, staying in 'ambient')
-        document.addEventListener('pointerdown', () => { try { if (localStorage.getItem('dc-buzz') === 'off') return; dcBuzzCtx(); } catch (_) { } }, { once: true, passive: true });
+        // unlock chime AudioContext inside a tap (iOS needs the tap) - 1.0.506: only once audio is already in use (hands-free / Play /
+        // auto-play / Companion voice); a plain tap on a fresh page makes no AudioContext, so phone music keeps playing.
+        document.addEventListener('pointerdown', () => { try { if (localStorage.getItem('dc-buzz') === 'off' || !dcAudioArmed()) return; if (!DC.buzzCtx || DC.buzzCtx.state === 'suspended') dcBuzzCtx(); } catch (_) { } }, { passive: true });
         // AUTO-PLAY REPLIES (1.0.334, L 2026-11-24: "a checkbox option in settings ... auto play, as long as nothing else is playing,
         // maybe queue if something else is playing. Default is unchecked"). localStorage 'dc_autoplay' = '1', this device only on purpose
         // (not a PREF_KEY: a ticked phone must not make the work laptop start talking). Every reply that lands (any tab, never history -
@@ -6913,7 +6922,15 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         }
         // Only unlock Companion audio when Companion is actually active with voice enabled — otherwise every tap on Main/other tabs
         // switched iOS audioSession to 'play-and-record' and played SILENT_MP3, stopping background iOS video/music audio.
-        ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { if (cmpActive() && CMP.cfg.voiceOn !== false) cmpEnsureAudio(true); }, { passive: true }));
+        // 1.0.506 (L 12-15: opening the console cut his iPhone music): not on ANY tap any more - only the taps that mean "she is about
+        // to talk": Send (button or Enter in the chat box), a tap on the avatar, or the next tap after a clip was blocked (CMP.wantTap).
+        ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, e => {
+            if (!cmpActive() || CMP.cfg.voiceOn === false) return;
+            const t = e.target, el = t && t.closest ? t : null;
+            const want = CMP.wantTap || (ev === 'pointerdown' && el && el.closest('#dc-chat-send, #dc-av'))
+                || (ev === 'keydown' && e.key === 'Enter' && !e.shiftKey && el && el.id === 'dc-chat-in');
+            if (want) { CMP.wantTap = false; cmpEnsureAudio(true); }
+        }, { passive: true }));
         function cmpStopSpeaking() {
             CMP.gen++;
             for (const a of [CMP.audio, CMP.plainAudio]) { dcClearMedia(a); }
@@ -7007,7 +7024,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                         const w = words[wi++], dur = 0.09 + w.length * 0.062; CMP.av.pushWord(w, dur); wTimer = setTimeout(feed, dur * 1000); };
                     feed();
                 }
-                a.play().catch(err => { console.warn('[companion] audio play blocked:', err && err.message); cmpNote('tap the page once so the voice can play', true); done(false); });
+                a.play().catch(err => { console.warn('[companion] audio play blocked:', err && err.message); CMP.wantTap = true; cmpNote('tap the page once so the voice can play', true); done(false); });
                 // 1.0.427: 'running' but silent (iOS after the mic) = the clock never moves -> play this clip on the plain element, rebuild later
                 if (!usePlain && CMP.plainAudio) stallT = setTimeout(() => {
                     if (settled || gen !== CMP.gen || a.currentTime > 0) return;
