@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.508"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.509"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -3782,6 +3782,26 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (picks.length) s.querySelector('.lbl').textContent = picks.length === 1 ? `#${picks[0].n}: ${picks[0].label}` : `${picks.length} picked: ${picks.map(p => '#' + p.n).join(', ')}`;
         }
         $('#dc-chat-in') && $('#dc-chat-in').addEventListener('input', paintPickStrip);
+        // 1.0.509 (L 12-15: "When I use the iPhone's speech to text ... and then I send the message, it keeps the same text in the
+        // reply box"): iOS dictation still holds its buffer when Send empties the box, and re-commits it on top (same family as the
+        // doubled-words scar). Send now blurs the box on a phone first (that ends the dictation session), and for 3 s any input that
+        // puts back exactly the words just sent is wiped. Desktop keeps focus as before.
+        function clearSentBox(ta, sent, refocus) {
+            if (!ta) return;
+            const phone = matchMedia('(pointer: coarse)').matches;
+            if (phone && document.activeElement === ta) { try { ta.blur(); } catch (_) {} }
+            ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true }));
+            const nz = t => String(t || '').replace(/\s+/g, ' ').trim();
+            DC._sentGuard = { list: sent.map(nz).filter(Boolean), until: Date.now() + 3000 };
+            if (refocus && !phone) ta.focus();
+        }
+        DC.clearSentBox = clearSentBox;
+        $('#dc-chat-in') && $('#dc-chat-in').addEventListener('input', () => {
+            const g = DC._sentGuard, ta = $('#dc-chat-in');
+            if (!g || !ta || Date.now() > g.until) return;
+            const v = ta.value.replace(/\s+/g, ' ').trim();
+            if (v && g.list.includes(v)) { DC._sentGuard = null; DC._draftMute = true; ta.value = ''; DC._draftMute = false; ta.dispatchEvent(new Event('input', { bubbles: true })); }
+        }, true);
         $('#dc-chat-in') && $('#dc-chat-in').addEventListener('input', () => {
             if (DC._draftMute || DC.editKey || DC.remote || DC.topic === FAV_TAB) return;
             const ta = $('#dc-chat-in'); if (ta) draftSet(DC.topic || '', ta.value);
@@ -7705,6 +7725,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (KIT && KIT.uploading()) { $('#dc-chat-status').textContent = '📎 still uploading - one sec'; return Promise.resolve(); }
             if (KIT && KIT.failed()) { $('#dc-chat-status').textContent = `⚠ ${KIT.failed()} attachment${KIT.failed() > 1 ? 's' : ''} didn't upload - tap ✕ on it, then re-attach (or send without it)`; return Promise.resolve(); }
             let raw = ta ? ta.value.trim() : '';
+            const typedRaw = raw;
             if (!raw && KIT && KIT.hasAtt()) raw = KIT.attLabel();
             if (!raw || !DC.base) { DC.sendTopicOnce = undefined; DC.noBotOnce = false; return Promise.resolve(); }
             if (DC.remote) { DC.sendTopicOnce = undefined; DC.noBotOnce = false; $('#dc-chat-status').textContent = `view only - talk to ${DC.remote.name || 'them'} in 👥`; return Promise.resolve(); }
@@ -7723,7 +7744,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             if (encOn && !encSecret(encMode)) { $('#dc-chat-status').textContent = '⚠ Enter your passphrase first - nothing was sent'; return Promise.resolve(); }
             const who = target === 'local' ? (DC.botWho || 'Bot') : target === 'droplet' ? (DC.instName || 'Droplet') : (CHAT_WHO[target] || 'Droplet');
             const kx = KIT ? KIT.take() : { turn: {}, pre: '', post: '' };
-            if (ta) { ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true })); delete ta.dataset.hfVoice; if (!hfSendOnce) ta.focus(); }
+            if (ta) { delete ta.dataset.hfVoice; DC.clearSentBox(ta, [typedRaw, raw], !hfSendOnce); }
             if (voiceDraft && window.__dcLiveReset) window.__dcLiveReset();
             const sb = $('#dc-chat-send'); if (sb) sb.disabled = false;
             if (!(kx.turn && kx.turn.replyTo) && !DC.remote) { const lg = $('#dc-chat-log'); if (lg) { DC.jumpGen = (DC.jumpGen || 0) + 1; hideUnreadPill(); snapChatEnd(lg, newestFirst()); } }
@@ -7827,6 +7848,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const sendTopic = pkt ? pkt.sendTopic : ((sendTab && sendTab !== FAV_TAB) ? sendTab : '');
             const KIT = window.__dcKit;
             let raw = pkt ? pkt.raw : (ta ? ta.value.trim() : '');
+            const typedRaw = raw;
             if (!pkt) {
                 if (KIT && KIT.uploading()) { $('#dc-chat-status').textContent = '📎 still uploading - one sec'; return; }
                 if (KIT && KIT.failed()) { $('#dc-chat-status').textContent = `⚠ ${KIT.failed()} attachment${KIT.failed() > 1 ? 's' : ''} didn't upload - tap ✕ on it, then re-attach (or send without it)`; return; }
@@ -7852,7 +7874,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 if (ykCode.length !== 6) { $('#dc-chat-status').textContent = '⌘ cancelled - no Key code, nothing was sent'; return; }
             }
             if (!pkt && send) send.disabled = true;
-            if (!pkt && !DC.editKey && ta) { ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true })); const st0 = $('#dc-chat-status'); if (st0 && !st0.textContent) st0.textContent = 'sending…'; }
+            if (!pkt && !DC.editKey && ta) { DC.clearSentBox(ta, [typedRaw, raw], false); const st0 = $('#dc-chat-status'); if (st0 && !st0.textContent) st0.textContent = 'sending…'; }
             const turns = `${DC.base}/chat/turns`;
             try {
                 const editKey = pkt ? '' : (DC.editKey || ''); const editTurn = editKey ? (DC.chatTurns || {})[editKey] : null;   // 1.0.492: queued sends (reactions, outbox) are never edits - an open edit must not swallow them
