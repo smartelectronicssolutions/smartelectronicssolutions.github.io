@@ -39,10 +39,11 @@ export function matchWakeWord(text, name) {
 // The gate both apps call before their own command handling.
 //   opts.isCmd(text)   -> true for a voice command that must work without the wake word
 //   opts.isNoise(text) -> true when the words after the wake word are empty / noise
+//   opts.always        -> require the wake word whatever the device setting says (console, L 2026-12-15: wake word is the only mode)
 // Returns { ok: true, text } (send/handle this text) or { ok: false, why: 'nowake' | 'empty' } (drop it, keep listening).
 export function wakeFilter(text, name, opts = {}) {
     const s = String(text || '').trim();
-    if (!isWakeOn() || !cleanName(name)) return { ok: true, text: s };
+    if ((!opts.always && !isWakeOn()) || !cleanName(name)) return { ok: true, text: s };
     const rest = matchWakeWord(s, name);
     if (rest === null) return (opts.isCmd && opts.isCmd(s)) ? { ok: true, text: s } : { ok: false, why: 'nowake' };
     if (!rest || (opts.isNoise && opts.isNoise(rest))) return { ok: false, why: 'empty' };
