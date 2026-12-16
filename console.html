@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.510"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.511"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -1118,7 +1118,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                         </div>
                     </div>
                     <div id="dc-topic-toast" class="dc-topic-toast"></div>
-                    <div id="dc-nav" class="dc-nav"><button type="button" id="dc-totop" title="previous message" aria-label="previous message">⤒</button><button type="button" id="dc-tolatest" class="dc-nav-latest" title="latest message" aria-label="latest message">⇊</button><button type="button" id="dc-todown" title="next message" aria-label="next message">⤓</button></div>
+                    <div id="dc-nav" class="dc-nav"><button type="button" id="dc-totop" title="previous message" aria-label="previous message">⤒</button><button type="button" id="dc-tolatest" class="dc-nav-latest" title="latest message" aria-label="latest message">⇊</button><button type="button" id="dc-todown" title="next message" aria-label="next message">⤓</button><button type="button" id="dc-markread" title="mark all read" aria-label="mark all read">✓</button></div>
                     <!-- 1.0.171 (L 2026-11-10: "get rid of the recent ideas section altogether"): the 💡 ideas strip, its phone button and its Look toggle are gone -->
                     <div id="dc-mpins" class="dc-mpins" hidden></div>
                     <div class="dc-chat-log" id="dc-chat-log"><div class="dc-skel" aria-label="loading"><div class="dc-sk-b" style="width:62%"><i></i><i></i></div><div class="dc-sk-b me" style="width:40%"><i></i><i></i></div><div class="dc-sk-b" style="width:78%"><i></i><i></i></div><div class="dc-sk-b me" style="width:52%"><i></i><i></i></div><div class="dc-sk-b" style="width:70%"><i></i><i></i></div></div></div>
@@ -4942,7 +4942,24 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         // a tab with 5+ new lines and never pointed at a reply that filled in up-thread. Now, whenever replies in this tab are still
         // unseen and off screen, the pill shows "N unread" with the arrow toward the oldest of them (reading order), and one tap lands
         // there. All unseen on screen (they are being counted) or none left = no pill.
-        function latestSolid() { const nb = document.getElementById('dc-tolatest'); if (nb) nb.classList.toggle('unr', !!(DC.unseenLeft && DC.unseenLeft.size)); }   // 1.0.385: solid = this tab still has unread
+        function latestSolid() { const nb = document.getElementById('dc-tolatest'); if (nb) nb.classList.toggle('unr', !!(DC.unseenLeft && DC.unseenLeft.size)); markReadBtn(); }   // 1.0.385: solid = this tab still has unread
+        // MARK ALL READ (1.0.511, L 12-16 "mark those read via all tabs, All seems to always have a lot of unread"): the All count was
+        // honest (every reply never scrolled past, mostly worker/side tabs never opened). The ✓ nav button shows while this view has
+        // unread; one tap moves each tab's seen mark to its newest loaded reply - in All every tab, in a #tab just that tab.
+        function markReadBtn() { const b = document.getElementById('dc-markread'); if (!b) return;
+            if (!b.dataset.w) { b.dataset.w = '1'; b.addEventListener('mousedown', e => e.preventDefault()); b.addEventListener('click', markViewRead); }
+            const cur = DC.topic || '', n = cur ? ((DC._unreadN || {})[cur] || 0) : Object.values(DC._unreadN || {}).reduce((a, c) => a + c, 0);
+            const on = !DC.remote && cur !== FAV_TAB && !!(n || (DC.unseenLeft && DC.unseenLeft.size));
+            b.classList.toggle('show', on); b.title = on ? 'mark ' + (n || DC.unseenLeft.size) + ' read' + (cur ? ' in # ' + cur : ' in every tab') : 'mark all read'; }
+        function markViewRead() {
+            const cur = DC.topic || ''; if (DC.remote || cur === FAV_TAB) return;
+            const top = {}, seen = seenRead(); let n = 0;
+            for (const t of Object.values(DC.chatTurns || {})) { if (!t || t.s !== 'D' || t.pending) continue; const tp = t.topic || ''; if (cur && tp !== cur) continue; if ((t.ts || 0) > (top[tp] || 0)) top[tp] = t.ts || 0; }
+            for (const [tp, ts] of Object.entries(top)) if (ts > (seen[tp] || 0)) { n += (DC._unreadN || {})[tp] || 0; markSeen(tp, ts); }
+            DC.holdUnread = null; DC.holdView = undefined; hideUnreadPill();
+            renderChat(DC.chatTurns || {});
+            const st = $('#dc-chat-status'); if (st) st.textContent = '✓ ' + (n || 'all') + ' marked read' + (cur ? ' in # ' + cur : ' in every tab');
+        }
         function aimUnreadPill(log, left) {
             latestSolid();
             if (!log || !log.clientHeight || !left || !left.size) { hideUnreadPill(); return; }
