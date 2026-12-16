@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="version" content="1.0.61">
+<meta name="version" content="1.0.62">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0c0f13"><title>Loadout</title>
 <style>
@@ -774,6 +774,46 @@ function emptyStoreAreas(){const used=new Set(containerLocs().map(areaOf));retur
 async function containerForArea(aid){const nm=((AREAS[aid]||{}).name||"Storage").slice(0,40);const key="c_"+nm.toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_+|_+$/g,"").slice(0,20)+"_"+Date.now().toString(36).slice(-5);
   await set(ref(db,GL()+"/containers/"+key),{name:nm});await set(ref(db,GL()+"/cplace/"+key),{area:aid,x:40,y:40});CONTAINERS[key]={name:nm};CPLACE[key]={area:aid,x:40,y:40};return key;}
 const SHOP_RECT={x:830,y:448,w:120,h:92};   // 2026-10-18: centred on the plot next to Seth's Dispatch   // on the street since 2026-09-28 (the yard is gone)
+/* ONE TOWN (L 12-16: "the neighborhoods should be combined into one map based on how they look in real life"). Each block is drawn
+   from its real layout and joined edge to edge: street (west end of the main road) -> hood_south (sandy lanes under pine + oak; Nick's
+   lot on the upper lane, L's old house around the corner on the road, 3 lots down) -> hood_woods (Kevin's house deep in the trees,
+   pasture to the north, a long dirt drive to the rural road). No street names, numbers or signs. Ground = canvas fills; houses reuse
+   drawHouseSprite; trees + fences are seeded catalog decor (DEFAULT_DECOR), so EDIT ROOM can move them. lab = label key (slab). */
+const HOODS={
+  hood_south:{base:"#43792e",
+    roads:[[860,0,56,948,"#b8996a"]],lanes:[[40,176,820,36],[300,540,560,36]],
+    sand:[[244,212,300,172],[404,52,184,124],[636,212,224,150],[636,394,224,146],[372,414,176,126],[636,576,224,176],[322,576,176,164]],
+    field:[[40,212,170,250,"#6aa847"]],
+    houses:[{at:[260,232],roof:["#5f646b","#6e737a"],style:"cottage",wall:"#d9d2bf",lab:"hood_nick",def:"NICK'S"},
+      {at:[650,610],roof:["#5f646b","#6e737a"],style:"cottage",wall:"#cfc6ae",lab:"hood_old",def:"MY OLD PLACE"},
+      {at:[420,40],roof:["#6b6f76","#7a7e85"],style:"cottage",wall:"#e4e0d4",lab:"hood_s1",def:false},
+      {at:[650,232],roof:["#585c62","#666a70"],style:"ranch",wall:"#c9c4b8",lab:"hood_s2",def:false},
+      {at:[650,400],roof:["#7a7d82","#8a8d92"],style:"ranch",wall:"#d8d4ca",lab:"hood_s3",def:false},
+      {at:[380,400],roof:["#5f646b","#6e737a"],style:"cottage",wall:"#b9c4c8",lab:"hood_s4",def:false},
+      {at:[330,610],roof:["#6b6f76","#7a7e85"],style:"ranch",wall:"#e0dccf",lab:"hood_s5",def:false}],
+    trees:{step:[46,50],pine:.55,extra:[["fruittree",400,300],["mailbox",842,150],["mailbox",842,514]]}},   // fruittree = the red-leaf tree south of Nick's
+  hood_woods:{base:"#3f7a2c",
+    roads:[[860,0,44,948,"#4a4c50"]],lanes:[[560,600,300,28]],
+    sand:[[200,420,380,250]],sandC:"#b9835a",laneC:"#a8744e",
+    field:[[60,56,560,264,"#79b84a"]],
+    houses:[{at:[300,470],roof:["#5f646b","#6e737a"],style:"ranch",wall:"#b8b2a6",lab:"hood_kevin",def:"KEVIN'S"},
+      {at:[440,64],roof:["#8a3f34","#9c4a3d"],style:"cottage",wall:"#a8743f",lab:"hood_barn",def:false}],
+    trees:{step:[48,52],pine:.35,fence:[60,52,620,320],extra:[["mailbox",842,580]]}}};
+function hoodTrees(rm){const Hd=HOODS[rm],T=Hd.trees,L=[],t=(k,x,y)=>L.push({k,x,y});let sd=rm.length*977+13;const rnd=()=>((sd=(sd*16807)%2147483647)/2147483647);
+  const keep=[...Hd.roads,...Hd.lanes,...Hd.sand,...Hd.field].map(r=>[r[0]-8,r[1]-8,r[2]+16,r[3]+16]).concat(Hd.houses.map(h=>[h.at[0]-8,h.at[1]-10,166,170]));   // checked against the trunk base only: canopy may hang over a clearing
+  for(let y=-30;y<900;y+=T.step[1])for(let x=8;x<930;x+=T.step[0]){const pn=rnd()<T.pine,k=pn?"pine":"oak",w=pn?44:56,h=pn?80:74,xx=Math.round(x+(rnd()-.5)*24),yy=Math.round(y+(rnd()-.5)*24);
+    if(xx<20||xx+w>980||yy+h>924)continue;const bx=xx+w*.2,by=yy+h-12,bw=w*.6;if(keep.some(r=>bx<r[0]+r[2]&&bx+bw>r[0]&&by<r[1]+r[3]&&by+12>r[1]))continue;t(k,xx,yy);}
+  if(T.fence){const [x0,y0,x1,y1]=T.fence;for(let x=x0;x+48<=x1;x+=48){t("fence_h",x,y0);t("fence_h",x,y1);}for(let y=y0;y+48<=y1;y+=48){t("fence_v",x0-4,y);t("fence_v",x1-4,y);}}
+  for(const e of T.extra)t(...e);return L;}
+function drawHoodRoom(rm){const Hd=HOODS[rm],W=worldW(),Ht=worldH();gfill(0,0,W,Ht,Hd.base);
+  for(const f of Hd.field)gfill(f[0],f[1],f[2],f[3],f[4]);
+  const dirt=(x,y,w,h,c)=>{px(x,y,w,h,c);let sd=(x*31+y*17)|1;const rnd=()=>((sd=(sd*16807)%2147483647)/2147483647);
+    for(let i=0;i<w*h/220;i++)px(x+rnd()*w|0,y+rnd()*h|0,2,2,rnd()<.5?"rgba(90,60,30,.22)":"rgba(255,245,220,.25)");
+    for(let i=0;i<(w+h)/14;i++){const e=rnd()<.5,s=rnd()*(e?w:h)|0;px(e?x+s:x+(rnd()<.5?0:w-4),e?y+(rnd()<.5?0:h-4):y+s,4,4,Hd.base);}};   // ragged edges
+  for(const s of Hd.sand)dirt(s[0],s[1],s[2],s[3],Hd.sandC||"#d6bd88");
+  for(const l of Hd.lanes)dirt(l[0],l[1],l[2],l[3],Hd.laneC||"#c7a674");
+  for(const r of Hd.roads){px(r[0],r[1],r[2],r[3],r[4]);px(r[0],r[1],3,r[3],"rgba(0,0,0,.18)");px(r[0]+r[2]-3,r[1],3,r[3],"rgba(0,0,0,.18)");}
+  for(const h of Hd.houses)if(h.def!==false)px(h.at[0]+63,h.at[1]+114,24,26,Hd.sandC?"#a8744e":"#c9ae80");}   // front step path
 const DEFAULT_DECOR={
   street:(()=>{const L=[],t=(k,x,y)=>L.push({k,x,y});   // 2026-10-18 symmetric plots; x,y = sprite top-left
     const fv=(x,y0,y1)=>{for(let y=y0;y+48<=y1;y+=48)t("fence_v",x-4,y);t("fence_v",x-4,y1-48);};
@@ -801,17 +841,19 @@ const DEFAULT_DECOR={
   homeup:[{k:"m_rug",x:208,y:226},{k:"m_crate",x:40,y:30},{k:"m_crate",x:436,y:430}],   // L 12-16 upstairs landing; the 2 bins stand in for the knee-wall hatches
   homeoffice:[{k:"of_248",x:40,y:40},{k:"of_132",x:46,y:28,z:1},{k:"of_141",x:92,y:30,z:1},{k:"of_136",x:146,y:52},{k:"of_101",x:70,y:96},{k:"of_97",x:210,y:10},{k:"m_shelf",x:300,y:20},{k:"m_shelf",x:370,y:20},{k:"bookshelf",x:436,y:40},{k:"m_crate",x:40,y:400},{k:"m_crate",x:84,y:400},{k:"plant2",x:440,y:420}],   // L 12-16 spare room = office
   homebath:[{k:"m_bathsink",x:60,y:20},{k:"m_toilet",x:180,y:20}],
+  hood_south:hoodTrees("hood_south"),hood_woods:hoodTrees("hood_woods"),   // L 12-16 one town: canopy + pasture fence, seeded once
 };
 const ROOMS={
   yourroom:{name:"Your Room",floor:"wood",doors:[{to:"homeup",x:232,y:480,w:48,h:24,entry:[256,70]}]},   // L 12-16: was street; now upstairs in the one house
   van:{name:"The Van",floor:"concrete",doors:[{to:"street",x:232,y:480,w:48,h:24,entry:[256,300]}]},
   street:{name:"Neighborhood",floor:"grass",big:{w:984,h:952},doors:[
     {to:"westhouse",x:121,y:124,w:26,h:18,entry:[256,430],out:[134,164]},   // L 12-16: was erikhouse; now the west neighbour
-    {to:"kevinhouse",x:349,y:124,w:26,h:18,entry:[256,430],out:[362,164]},
-    {to:"nickhouse",x:349,y:520,w:26,h:18,entry:[256,430],out:[362,554]},
+    {to:"northhouse",x:349,y:124,w:26,h:18,entry:[256,430],out:[362,164]},   // L 12-16: was kevinhouse; Kevin lives in hood_woods now
+    {to:"easthouse",x:349,y:520,w:26,h:18,entry:[256,430],out:[362,554]},   // L 12-16: was nickhouse; Nick lives in hood_south now
     {to:"glade",x:752,y:4,w:48,h:20,entry:[256,440]},
     {to:"erikhouse",x:121,y:520,w:26,h:18,entry:[256,436],out:[134,554]},   // L 12-16: was yourroom; L's house front door = ground floor. 2026-10-18 symmetric plots: door index order kept (erik, kevin, nick, glade, yourroom)
-    {to:"traininghall",x:820,y:478,w:26,h:18,entry:[256,446],out:[833,516]}]},   // TRAINING HALL (2026-11-05): appended LAST (index 5) - the hall sign/building is drawn relative to this door
+    {to:"traininghall",x:820,y:478,w:26,h:18,entry:[256,446],out:[833,516]},   // TRAINING HALL (2026-11-05): appended (index 5) - the hall sign/building is drawn relative to this door
+    {to:"hood_south",x:20,y:176,w:18,h:40,entry:[60,196]}]},   // L 12-16 one town: the west end of the main road (index 6)
   traininghall:{name:"Training Hall",floor:"oak",doors:[{to:"street",x:232,y:482,w:48,h:22,entry:[256,446]}]},   // TRAINING HALL (2026-11-05): demo-only tutorial room
   store54:{name:"Store Fifty-Four",floor:"concrete",big:{w:960,h:640},doors:[{to:"street",x:470,y:648,w:60,h:24,entry:[662,566]}]},
   glade:{name:"The Glade",floor:"grass",doors:[{to:"street",x:232,y:476,w:48,h:28,entry:[256,60]}]},
@@ -820,8 +862,14 @@ const ROOMS={
   homeoffice:{name:"Office",floor:"wood",doors:[{to:"homeup",x:232,y:480,w:48,h:24,entry:[256,440]}]},
   homebath:{name:"Bath",floor:"tile",doors:[{to:"homeup",x:232,y:480,w:48,h:24,entry:[256,440]}]},
   westhouse:{name:"Next Door",floor:"wood",doors:[{to:"street",x:232,y:482,w:48,h:22,entry:[256,440]}]},   // L 12-16: the west neighbour (street door 0), empty
-  kevinhouse:{name:"Kevin's Place",floor:"wood",doors:[{to:"street",x:232,y:482,w:48,h:22,entry:[420,150]}]},
-  nickhouse:{name:"Nick's Place",floor:"tile",doors:[{to:"street",x:232,y:482,w:48,h:22,entry:[104,360]}]},
+  kevinhouse:{name:"Kevin's Place",floor:"wood",doors:[{to:"hood_woods",x:232,y:482,w:48,h:22,entry:[420,150]}]},   // L 12-16: was street
+  nickhouse:{name:"Nick's Place",floor:"tile",doors:[{to:"hood_south",x:232,y:482,w:48,h:22,entry:[104,360]}]},   // L 12-16: was street; Seth lives here too
+  northhouse:{name:"Across the Street",floor:"wood",doors:[{to:"street",x:232,y:482,w:48,h:22,entry:[256,440]}]},   // L 12-16: street door 1, empty
+  easthouse:{name:"Next Door",floor:"wood",doors:[{to:"street",x:232,y:482,w:48,h:22,entry:[256,440]}]},   // L 12-16: street door 2, empty
+  hood_south:{name:"The Lanes",floor:"grass",big:{w:960,h:900},doors:[{to:"street",x:860,y:4,w:56,h:20,entry:[888,60]},{to:"hood_woods",x:860,y:900,w:56,h:24,entry:[888,864]},
+    {to:"nickhouse",x:322,y:328,w:26,h:18,entry:[335,362],out:[335,362]},{to:"oldplace",x:712,y:706,w:26,h:18,entry:[725,740],out:[725,740]}]},   // L 12-16: 0 road north (street), 1 road south (woods), 2 Nick's, 3 L's old house
+  hood_woods:{name:"The Woods",floor:"grass",big:{w:960,h:900},doors:[{to:"hood_south",x:860,y:4,w:44,h:20,entry:[882,60]},{to:"kevinhouse",x:362,y:566,w:26,h:18,entry:[375,600],out:[375,600]}]},   // L 12-16: 0 road north, 1 Kevin's
+  oldplace:{name:"The Old Place",floor:"wood",doors:[{to:"hood_south",x:232,y:482,w:48,h:22,entry:[256,440]}]},   // L 12-16: L's old house, empty
 };
 function isFlat(k){return k.indexOf("rug")===0;}
 function isSolid(k){return !isFlat(k) && (CAT[k]?CAT[k].h:48)>=40;}
@@ -1000,14 +1048,14 @@ let dlg=null;
 // the real characters and their partners come and sit, not stand-in images"). Each person has a home room; presence adds
 // their house after you've met them on the street, and a seat at the fire once the Circle is complete. Each room gets its own
 // spot; they wander from there (seated people stay put). Missions / services per person plug in later via NPC_HOME + dlgLines.
-const NPC_HOME={erik:"erikhouse",kevin:"kevinhouse",nick:"nickhouse"};
-const NPC_SPOT={erikhouse:[300,300],kevinhouse:[300,300],nickhouse:[200,300]};
+const NPC_HOME={erik:"erikhouse",kevin:"kevinhouse",nick:"nickhouse",seth:"nickhouse"};   // L 12-16: "Have Seth live with Nick for now."
+const NPC_SPOT={erikhouse:[300,300],kevinhouse:[300,300],nickhouse:[200,300],"seth@nickhouse":[110,380]};   // "<id>@<room>" = that person's own spot
 const GLADE_SEAT={seth:0,grove:1,kevin:2,cairn:3,droplet:5,nick:6,lumen:7};   // clockwise from the head of the table; seat 4 is yours
 function presentIn(id,r){const n=NPCS[id];if(r===n.room)return true;
   if(r==="glade"&&STORY.done&&GLADE_SEAT[id]!=null)return true;
-  if(NPC_HOME[id]===r&&STORY["met_"+id])return true;return false;}
+  if(NPC_HOME[id]===r&&(STORY["met_"+id]||(id==="seth"&&STORY.met)))return true;return false;}
 function npcSpot(id,r){const n=NPCS[id];if(r==="glade"&&STORY.done&&GLADE_SEAT[id]!=null){const T=GLADE_T,a=-Math.PI/2+GLADE_SEAT[id]*Math.PI/4;return[T.x+Math.cos(a)*(T.rx+30),T.y+Math.sin(a)*(T.ry+26)+4];}
-  if(r===n.room)return[n.x0,n.y0];return NPC_SPOT[r]||[256,300];}
+  if(r===n.room)return[n.x0,n.y0];return NPC_SPOT[id+"@"+r]||NPC_SPOT[r]||[256,300];}
 function npcsIn(r){return Object.keys(NPCS).filter(id=>presentIn(id,r));}
 function stepNPCs(dt){for(const id of npcsIn(room)){const n=NPCS[id];
   const seated=room==="glade"&&STORY.done&&GLADE_SEAT[id]!=null;
@@ -1122,7 +1170,7 @@ function storyLines(id){
     if(hint)return[hint].concat(NPCS[id].lines);}
   return null;}
 function storyAfter(id){if(!(room==="glade"&&STORY.done))missionAfter(id);if(NPC_HOME[id]&&room==="street"&&!STORY["met_"+id])setStory("met_"+id);
-  if(id==="seth"){if(!STORY.met){setStory("met");return;}if(!STORY.done&&!mindsLeft().length){setStory("done");setTimeout(()=>openLore("circle_end"),350);}return;}
+  if(id==="seth"){if(!STORY.met){setStory("met");return;}if(!STORY.done&&!mindsLeft().length&&room==="glade"){setStory("done");setTimeout(()=>openLore("circle_end"),350);}return;}
   if(STORY.met&&MINDS.some(m=>m[0]===id))setStory(id);}
 // lore pages (public page: story, no private details)
 const LORE={
@@ -1790,6 +1838,7 @@ function shapeRects(d,ox,oy,w,h,ch,sw){const S=shapeCells(d.k);if(!S)return null
 function solidRects(r){const rects=[];if(r==="street")rects.push(...HOOD_SOLID);if(r==="store54")for(const a of S54.aisles)rects.push({x:a.x,y:a.y,w:a.w,h:a.h});
   if(r==="street"){for(const h of STREET_HOUSES){const B=houseBox(h);rects.push({x:B.x+14,y:B.y+Math.round(B.h*.2),w:B.w-28,h:(h.at[1]+92)-(B.y+Math.round(B.h*.2))});}
     for(const v of STREET_CARS)rects.push({x:v.x+8,y:v.y+44,w:140,h:44});}
+  if(HOODS[r])for(const h of HOODS[r].houses){const B=houseBox(h);rects.push({x:B.x+14,y:B.y+Math.round(B.h*.2),w:B.w-28,h:(h.at[1]+92)-(B.y+Math.round(B.h*.2))});}
   if(r==="glade")rects.push({x:GLADE_T.x-GLADE_T.rx+10,y:GLADE_T.y-GLADE_T.ry+6,w:GLADE_T.rx*2-20,h:GLADE_T.ry*2});   // the round table
   thSolidsInto(r,rects);   // TRAINING HALL (2026-11-05) hook
   if(r==="street")rects.push({x:SHOP_RECT.x+6,y:SHOP_RECT.y+28,w:SHOP_RECT.w-12,h:SHOP_RECT.h-32});           // shop
@@ -2075,7 +2124,7 @@ function showDay(){const _r=REALTIME?rtNow():null,t=(_r?WEEK[_r.wd]+" "+_r.d:WEE
 // Lights on = the night tint drops to a quarter and every lamp in the room glows.
 let LIGHTS={};try{LIGHTS=JSON.parse(localStorage.getItem("loadout:lights")||"{}");}catch(e){}
 const isLamp=k=>k==="portrait"||(CAT[k]&&CAT[k].cat==="Lamps");
-function toggleLights(){if(room==="street"||room==="glade"){dayBanner("No light switch out here");return;}
+function toggleLights(){if(room==="street"||room==="glade"||HOODS[room]){dayBanner("No light switch out here");return;}
   LIGHTS[room]=!LIGHTS[room];try{localStorage.setItem("loadout:lights",JSON.stringify(LIGHTS));}catch(e){}
   try{svBlip&&svBlip();}catch(e){}dayBanner(LIGHTS[room]?"Lights on":"Lights off");}
 const TXS=[1,1.15,1.3,1.5];let txi=0;try{txi=Math.max(0,TXS.indexOf(+localStorage.getItem("loadout:txs")));}catch(e){}
@@ -2141,7 +2190,7 @@ $("musTitle").addEventListener("click",()=>musSet(!MUS.on));
 musPaint();
 // ROOM NAME = LIGHT SWITCH (2026-10-18, L: "where it says your room / the room name, that will be the light switch when clicked")
 $("roomB").addEventListener("click",e=>{e.stopPropagation();toggleLights();});
-setInterval(()=>{const b=$("roomB"),indoor=room!=="street"&&room!=="glade"&&room!=="outside";b.classList.toggle("switch",indoor);b.classList.toggle("lit",indoor&&!!LIGHTS[room]);b.title=indoor?(LIGHTS[room]?"Lights on - click to turn off":"Click to turn the lights on"):"";},400);
+setInterval(()=>{const b=$("roomB"),indoor=room!=="street"&&room!=="glade"&&room!=="outside"&&!HOODS[room];b.classList.toggle("switch",indoor);b.classList.toggle("lit",indoor&&!!LIGHTS[room]);b.title=indoor?(LIGHTS[room]?"Lights on - click to turn off":"Click to turn the lights on"):"";},400);
 function dayBanner(t){const b=$("roomB");b.textContent=t;clearTimeout(_bannerT);_bannerT=setTimeout(()=>{b.textContent=ROOMS[room].name;},3200);}
 const NOCLOCK=/[?&]test/.test(location.search);   // ?test = the clock never runs (Droplet test tabs passed L out 3x on 2026-10-18)
 function stepDay(dt){if(!_dayLoaded)return;if(REALTIME){const r=rtNow();DAY.m=r.m;if(DAY.rd!==r.key){if(DAY.rd)DAY.e=E_MAX;DAY.rd=r.key;saveDay();}showDay();if(Date.now()-_daySaved>60000)saveDay();return;}if(NOCLOCK)return;DAY.m+=dt*GMIN_PER_SEC;if(DAY.m>=DAY_END){passOut();return;}showDay();if(Date.now()-_daySaved>30000)saveDay();}
@@ -2186,7 +2235,7 @@ function render(){const R=ROOMS[room];
   if(editMode||_gk!==_bgKey||_now-_bgTime>800){_bgKey=_gk;_bgTime=_now;
     if(_bgc.width!==worldW()||_bgc.height!==worldH()){_bgc.width=worldW();_bgc.height=worldH();_bgctx.imageSmoothingEnabled=false;}
     const _m=ctx;ctx=_bgctx;ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,_bgc.width,_bgc.height);
-    if(room==="street")drawStreet();else if(room==="glade")drawGlade();else{tileFloor(R.floor);if(room==="store54"){drawWalls();drawStore54();}
+    if(room==="street")drawStreet();else if(room==="glade")drawGlade();else if(HOODS[room])drawHoodRoom(room);else{tileFloor(R.floor);if(room==="store54"){drawWalls();drawStore54();}
       if(room==="traininghall")drawTHRoom();   // TRAINING HALL (2026-11-05) hook
       for(const key in (FTILES[room]||{})){const p=key.split("_");drawFtile(+p[0],+p[1],FTILES[room][key]);}
       drawWalls();}
@@ -2199,7 +2248,7 @@ function render(){const R=ROOMS[room];
   const ents=[];
   for(const {id,d} of decorList(room))if(!isFlat(d.k)&&CAT[d.k]){const s=d.s||1,W0=CAT[d.k].w*s,H0=CAT[d.k].h*s,rh=(d.rot||0)%2?W0:H0;ents.push({t:"d",id,d,z:d.z||0,sy:d.y+(H0+rh)/2});}   // base line = the bottom you SEE (rotated pieces spin round their centre)
   for(const[k,p]of placesIn(room))ents.push({t:"p",k,p,z:p.z||0,sy:p.y+p.h});
-  if(room==="street")STREET_HOUSES.forEach((h,i)=>ents.push({t:"house",i,h,z:h.z||0,sy:h.at[1]+92}));   // 2026-10-21: houses sort with the props; base = the barrier's bottom (at.y+92, same line the body rect uses), so standing at the door (below it) you draw in FRONT (L: "what about the barriers")
+  if(room==="street")STREET_HOUSES.forEach((h,i)=>ents.push({t:"house",i,h,z:h.z||0,sy:h.at[1]+92}));if(HOODS[room])HOODS[room].houses.forEach((h,i)=>ents.push({t:"house",i,h,z:0,sy:h.at[1]+92}));   // 2026-10-21: houses sort with the props; base = the barrier's bottom (at.y+92, same line the body rect uses), so standing at the door (below it) you draw in FRONT (L: "what about the barriers")
   ents.push({t:"pl",z:0,sy:player.y});
   for(const id of npcsIn(room))ents.push({t:"npc",id,z:0,sy:NPCS[id].y});
   for(const id of fixIn(room))ents.push({t:"fx",id,z:0,sy:fxCY(FIXTURES[id])});
@@ -2336,6 +2385,7 @@ function drawHouseSprite(x,y,roof,label,style,wall){ // 150x116 cottage (art 75x
   const B=houseBox({at:[x,y],style});ctx.fillStyle="rgba(0,0,0,.28)";ctx.beginPath();ctx.ellipse(x+75,y+114,B.w*.44,7,0,0,7);ctx.fill();
   const sm=ctx.imageSmoothingEnabled;ctx.imageSmoothingEnabled=false;ctx.drawImage(houseArtStyle(style,roof,wall),B.x,B.y,B.w,B.h);ctx.imageSmoothingEnabled=sm;
   y=B.y;   /* labels sit at the top of whatever was drawn */
+  if(label===false)return;   // hood neighbours: no label, no door
   if(!showLbl(x+75,B.y+B.h-16)){lblDot(x+75,y+10);return;}
   ctx.font="8px 'Pixelify Sans',monospace";ctx.textAlign="center";ctx.lineWidth=3;ctx.strokeStyle="#3a1c08";ctx.strokeText(label?("▾ "+label):"▾ ENTER HOUSE",x+75,y+12);ctx.fillStyle="#ffe9b8";ctx.fillText(label?("▾ "+label):"▾ ENTER HOUSE",x+75,y+12);}
 function drawStreet(){const W=worldW(),H=worldH();
@@ -2366,7 +2416,7 @@ const STREET_CARS=[{k:"van",x:584,y:258},{k:"truck",x:812,y:258}];   // edit mod
 // MOVABLE HOUSES + SHOP (2026-10-18, L: "can the houses be movable"): in EDIT ROOM on the street, drag a house (or the
 // shop) like furniture. A house carries its front door + the spot you step out to, so it still opens. Saved at
 // public/games/loadout/houses/<lab> = {x,y} (the shop under "shop"); the door is saved with it (doors/street).
-const HOUSE_DOOR={house_erik:"westhouse",house_kevin:"kevinhouse",house_nick:"nickhouse",house_luis:"erikhouse"};   // L 12-16: lab keys kept; targets moved
+const HOUSE_DOOR={house_erik:"westhouse",house_kevin:"northhouse",house_nick:"easthouse",house_luis:"erikhouse"};   // L 12-16: lab keys kept; targets moved
 let _houseLoading=false;
 function houseDoor(h){const to=HOUSE_DOOR[h.lab];if(!to)return -1;return ROOMS.street.doors.findIndex(d=>d.to===to);}
 function houseProxy(h){if(h._p)return h._p;const p={};
