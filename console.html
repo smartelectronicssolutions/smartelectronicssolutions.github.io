@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.514"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.515"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -3722,12 +3722,17 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         // DOUBLE-TAP INLINE CODE = COPY IT (L 2026-11-02, on site: a password / UUID in `code` couldn't be copied on the phone;
         // then "require a double click rather than a single"). Our own 2-tap counter - iOS doesn't send dblclick reliably. Taps on a
         // code bit stay out of the bubble's triple-tap counter.
-        const icTap = { el: null, t: 0 };
+        // 1.0.515 TRIPLE-TAP A PHONE NUMBER = CALL (L 12-16 "if I triple click on it ... gives me the prompt to call it"): a `code` bit that is
+        // only a US number (10 digits, or 11 with a leading 1; separators allowed) opens tel:+1... on the 3rd tap within 450 ms of the 2nd.
+        // The 2nd tap still copies. Anything else in `code` (passwords, ids, a 13-digit timestamp) never dials.
+        const icTap = { el: null, t: 0, n: 0 };
+        const icTel = s => { if (!/^\s*\+?[\d().\- ]{10,20}\s*$/.test(s)) return null; const d = s.replace(/\D/g, ''); return d.length === 11 && d[0] === '1' ? d : d.length === 10 ? '1' + d : null; };
         document.addEventListener('click', e => {
             const c = e.target.closest && e.target.closest('.dc-bub code.dc-ic'); if (!c) return; e.stopPropagation(); e.preventDefault();
-            const now = Date.now(); if (icTap.el !== c || now - icTap.t > 450) { icTap.el = c; icTap.t = now; return; }
-            icTap.el = null;
-            dcCopyText(c.textContent).then(ok => { c.classList.add(ok ? 'copied' : 'copyfail'); clearTimeout(c._t); c._t = setTimeout(() => c.classList.remove('copied', 'copyfail'), 1200); });
+            const now = Date.now(); if (icTap.el !== c || now - icTap.t > 450) { icTap.el = c; icTap.t = now; icTap.n = 1; return; }
+            icTap.t = now; icTap.n++;
+            if (icTap.n === 2) { dcCopyText(c.textContent).then(ok => { c.classList.add(ok ? 'copied' : 'copyfail'); clearTimeout(c._t); c._t = setTimeout(() => c.classList.remove('copied', 'copyfail'), 1200); }); if (!icTel(c.textContent)) icTap.el = null; return; }
+            icTap.el = null; const n = icTel(c.textContent); if (n) location.href = 'tel:+' + n;
         }, true);
         // COPY on a code box: textContent of the <pre> IS the raw code (esc() undone by the browser). clipboard.writeText needs the
         // tap itself, so it runs synchronously in the handler; the hidden-textarea fallback covers a refused or missing clipboard.
