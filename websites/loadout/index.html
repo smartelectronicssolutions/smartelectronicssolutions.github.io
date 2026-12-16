@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="version" content="1.0.57">
+<meta name="version" content="1.0.58">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0c0f13"><title>Loadout</title>
 <style>
@@ -1037,9 +1037,11 @@ function drawNPC(id){const n=NPCS[id];if(n.spirit||n.robe)return drawMind(id);co
   if(!showLbl(n.x,n.y-30))return;
   ctx.font="9px 'Pixelify Sans',monospace";ctx.textAlign="center";const tw=ctx.measureText(n.name).width+8;ctx.fillStyle="#ffe9b8";ctx.fillRect(n.x-tw/2,dy-13,tw,12);ctx.fillStyle="#4a2510";ctx.fillText(n.name,n.x,dy-4);ctx.textAlign="left";}
 function npcOpenJob(id){const n=NPCS[id];if(!n.jobs)return null;for(const j of n.jobs)if(JOBS[j]&&!JOBSUNLOCKED[j])return j;return null;}
-function dlgLines(id){const n=NPCS[id];const st=storyLines(id);if(st)return st;if(!(room==="glade"&&STORY.done)){const ml=missionLines(id);if(ml)return ml;}return npcOpenJob(id)?n.lines.concat(["Got a fresh ticket for you — it's on your Dispatch now. Gas up, grab the parts, go."]):n.lines;}
+function dlgLines(id){if(dlg&&dlg.id===id&&dlg.pre)return dlg.pre.concat(dlgLines0(id));return dlgLines0(id);}
+function dlgLines0(id){const n=NPCS[id];const st=storyLines(id);if(st)return st;if(!(room==="glade"&&STORY.done)){const ml=missionLines(id);if(ml)return ml;}return npcOpenJob(id)?n.lines.concat(["Got a fresh ticket for you — it's on your Dispatch now. Gas up, grab the parts, go."]):n.lines;}
 // a Glade talk line is "Speaker: words" - the name box follows whoever is speaking ("- topic -" lines = The Circle)
-function dlgSay(t){if(dlg&&dlg.talk){const m=/^([^:]{1,24}): ([\s\S]*)$/.exec(t||"");if(m){$("npcName").textContent=m[1]+":";$("npcLine").textContent=m[2];return;}$("npcName").textContent="The Circle:";}$("npcLine").textContent=t;}
+function dlgSay(t){if(dlg&&dlg.pre&&dlg.i<dlg.pre.length){const m=/^([^:]{1,24}): ([\s\S]*)$/.exec(t||"");$("npcName").textContent=m?m[1]+":":"";$("npcLine").textContent=m?m[2]:t;return;}if(dlg&&dlg.pre)$("npcName").textContent=NPCS[dlg.id].name+":";
+  if(dlg&&dlg.talk){const m=/^([^:]{1,24}): ([\s\S]*)$/.exec(t||"");if(m){$("npcName").textContent=m[1]+":";$("npcLine").textContent=m[2];return;}$("npcName").textContent="The Circle:";}$("npcLine").textContent=t;}
 function showDialogue(id){dlg={id,i:0};if(room==="glade"&&STORY.done&&GLADE_SEAT[id]!=null)dlg.talk=gladeTalk();const n=NPCS[id];$("npcName").textContent=n.name+":";dlgSay(dlgLines(id)[0]);$("npcbox").style.display="block";}
 function advDlg(){if(!dlg)return;const lines=dlgLines(dlg.id);dlg.i++;if(dlg.i>=lines.length){$("npcbox").style.display="none";const nn=NPCS[dlg.id];const _sid=dlg.id;dlg=null;storyAfter(_sid);if(nn.jobs){const upd={};for(const j of nn.jobs)if(JOBS[j]&&!JOBSUNLOCKED[j])upd[j]=true;if(Object.keys(upd).length)update(ref(db,GL()+"/jobsUnlocked"),upd).catch(()=>{});}}else dlgSay(lines[dlg.i]);}
 
@@ -1156,6 +1158,9 @@ function sceneFind(trig){const all=(STORYPACK&&STORYPACK.scenes)||{};
 function scenePlay(trig,after){if(SCENE)return true;const f=sceneFind(trig);if(!f)return false;const[id,sc]=f;
   const want=innerWidth>=innerHeight?"16x9":"9x16";let ps=sc.panels.filter(p=>p&&p.url&&(!p.orient||p.orient===want));
   if(!ps.length)ps=sc.panels.filter(p=>p&&p.url);if(!ps.length)return false;
+  let said=null;if(trig.startsWith("talk:")){said=[];   /* talk scenes play picture-only; their words come after, in the dialogue box (L 12-15) */
+    ps=ps.map(p=>{for(const b of(Array.isArray(p.bubbles)?p.bubbles:[]))if(b&&b.text)said.push((b.who?b.who+": ":"")+b.text);return Object.assign({},p,{bubbles:null});});
+    if(after){const _a=after;after=()=>_a(said);}}
   if(sc.once==="day"){try{localStorage.setItem("loadout:scene:"+id,new Date().toDateString());}catch(e){}}
   if(sc.once==="ever"){SCENESEEN[id]=Date.now();update(ref(db,GL()+"/scenesSeen"),{[id]:SCENESEEN[id]}).catch(()=>{});}
   moveTarget=null;keys.clear();
@@ -1205,7 +1210,7 @@ function sceneEnd(){if(!SCENE)return;clearTimeout(SCENE.t);const ov=SCENE.ov,af=
   if(af)setTimeout(()=>{try{af();}catch(e){console.error(e);}},450);}   /* e.g. a talk scene hands over to the normal dialogue */
 addEventListener("keydown",e=>{if(!SCENE)return;e.preventDefault();e.stopImmediatePropagation();if(e.key==="Escape")sceneEnd();else if(e.key===" "||e.key==="Enter"||e.key==="ArrowRight")sceneNext();},true);
 {const _ov=openVanStorage;openVanStorage=function(){if(scenePlay("van"))return;_ov.apply(this,arguments);};}
-{const _sd=showDialogue;showDialogue=function(id){if(scenePlay("talk:"+id,()=>_sd(id)))return;return _sd.apply(this,arguments);};}   /* first talk = comic scene, then the dialogue */
+{const _sd=showDialogue;showDialogue=function(id){if(scenePlay("talk:"+id,said=>{_sd(id);if(dlg&&said&&said.length){dlg.pre=said;dlgSay(said[0]);}}))return;return _sd.apply(this,arguments);};}   /* first talk = comic scene (no text), then its words, then the dialogue */
 /* "house3:<room>": the street house a tap lands in -> the street door nearest that house's front -> its room */
 function houseRoomAt(p){if(room!=="street")return null;const h=STREET_HOUSES.find(h=>{const B=houseBox(h);return p.x>=B.x&&p.x<=B.x+B.w&&p.y>=B.y&&p.y<=B.y+B.h;});if(!h)return null;
   const B=houseBox(h),fx=B.x+B.w/2,fy=B.y+B.h;let best=null,bd=1e9;
