@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.509"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.510"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -1002,6 +1002,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             color: var(--text); background: color-mix(in srgb, var(--surface) 88%, transparent); border: 1px solid var(--border); white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; box-shadow: 0 2px 8px var(--dc-shadow); }
         .dc-av[hidden] + .dc-av-note { display: none; }   /* 1.0.492: the pill belongs to the avatar pane - none on other tabs */
         .dc-av-note:empty { display: none; } .dc-av-note.warn { color: var(--dc-amber); }
+        /* 1.0.510 (L 12-16 "the time on outfit should actually have been a progress bar"): outfit / pose job = step note + slim burgundy bar */
+        .dc-av-note.prog { min-width: min(220px, calc(100% - 24px)); border-radius: 10px; padding-bottom: 5px; text-align: center; }
+        .dc-av-note.prog::after { content: ''; display: block; height: 3px; margin-top: 3px; border-radius: 2px;
+            background: linear-gradient(90deg, #80202e, #b84a52) 0 0 / var(--pct, 0%) 100% no-repeat, color-mix(in srgb, var(--border) 85%, transparent); transition: background-size .9s linear; }
         @keyframes dcavbob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.8%); } }
         @media (prefers-reduced-motion: reduce) { .dc-av-float { animation: none; } }
         #dc-bot-av select { width: 100%; }
@@ -6711,6 +6715,34 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             return parts.join('\n\n');
         }
         window.__dcLocalSystem = (uid, brain) => { const o = DC.uid; DC.uid = uid; return localSystem(brain).finally(() => { DC.uid = o; }); };   // test hook
+        // 1.0.510 (L 12-16 "Yuki failed"): a phone that drops the connection (app backgrounded, screen locked, network switch)
+        // got "Load failed" though the server had answered. The POST carries a random request id; on a network error (TypeError,
+        // never an AbortError) the page asks GET /chat/result?id= every 3 s (and at once when the page is visible again) for up
+        // to 3 min, with the same Bearer as the POST, and carries on with that reply as if the POST had returned it. The message
+        // is NEVER sent again (her tools must not run twice). Nothing found -> the old error text.
+        async function botPostResumable(url, hdrs, payload, signal) {
+            const rid = (crypto.randomUUID && crypto.randomUUID()) || (Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2));
+            try { return await fetch(url, { method: 'POST', headers: hdrs, signal, body: JSON.stringify({ ...payload, rid }) }); }
+            catch (e) {
+                if (!e || e.name === 'AbortError' || !(e instanceof TypeError)) throw e;
+                console.info('[bot-resume] POST dropped (' + (e.message || e) + '), asking for the result of', rid);
+                const rh = hdrs.Authorization ? { Authorization: hdrs.Authorization } : {};
+                const t0 = Date.now(), deadline = t0 + 180000; let seen = false;
+                const wait = () => new Promise(res => { const done = () => { clearTimeout(t); document.removeEventListener('visibilitychange', vis); res(); };
+                    const vis = () => { if (!document.hidden) done(); }; const t = setTimeout(done, 3000); document.addEventListener('visibilitychange', vis); });
+                for (;;) {
+                    if (!document.hidden) { try {
+                        const r = await fetch(url + '/result?id=' + encodeURIComponent(rid), { headers: rh, cache: 'no-store' });
+                        if (r.status === 202) seen = true;
+                        else if (r.status !== 404) { console.info('[bot-resume] got the reply after', Math.round((Date.now() - t0) / 1000), 's'); return r; }
+                        else if (!seen && Date.now() - t0 > 30000) break;   // the server never saw this message: stop early
+                    } catch (_) {} }   // still offline / hidden: try again
+                    if (Date.now() > deadline && (!document.hidden || Date.now() - t0 > 600000)) break;   // hidden at the deadline: one more try when it is back (kept 10 min)
+                    await wait();
+                }
+                throw e;
+            }
+        }
         async function localReply(prompt, tpc, turns) {
             let brain = 'local', ctx2 = false, acts = null;
             if (DC.uid) { try { const b = (await get(ref(database, `${DC.uid}/chat/bot/brain`))).val(); if (BOT_BRAIN_NAMES[b]) brain = b; } catch (_) {} }
@@ -6743,8 +6775,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 const askBot = async viaCtx2 => {
                     const msgs = viaCtx2 ? [...hist, { role: 'user', content: prompt }] : [{ role: 'system', content: await localSystem(brain, voiceOn) }, ...hist, { role: 'user', content: prompt }];
                     const ctl = new AbortController(); const tmr = setTimeout(() => ctl.abort(), 180000);
-                    try { const res = await fetch(BOT_CHAT_URL, { method: 'POST', headers: hdrs, signal: ctl.signal,
-                        body: JSON.stringify({ model: MODEL, brain, stream: false, ...(viaCtx2 ? { ctx: 2 } : {}), ...(voiceOn ? { spoken: true } : {}), messages: msgs }) });
+                    try { const res = await botPostResumable(BOT_CHAT_URL, hdrs,
+                        { model: MODEL, brain, stream: false, ...(viaCtx2 ? { ctx: 2 } : {}), ...(voiceOn ? { spoken: true } : {}), messages: msgs }, ctl.signal);
                         return await res.json(); } finally { clearTimeout(tmr); }
                 };
                 const data = await askBot(ctx2);
@@ -6807,7 +6839,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         };
         const cmpFb = () => import('./assets/js/firebase-init.js?v=20261011b');
         function cmpNote(t, warn, ms) {
-            const n = $('#dc-av-note'); if (!n) return; n.textContent = t || ''; n.classList.toggle('warn', !!warn);
+            const n = $('#dc-av-note'); if (!n) return; n.textContent = t || ''; n.classList.toggle('warn', !!warn); n.classList.remove('prog');
             if (t) cmpFit();
             clearTimeout(CMP.noteT); if (t && ms !== 0) CMP.noteT = setTimeout(() => { n.textContent = ''; }, ms || 6000);
         }
@@ -7316,12 +7348,24 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             } catch (e) { st.textContent = 'failed: ' + (e.message || e); }
         }); }
         // shortcut: job id = se local time (YYYYMMDD-HHMMSS), read as phone local time (both Eastern).
-        function cmpOutfitAge(j) { const m = /^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)$/.exec(j || ''); if (!m) return ''; return ' \u00b7 ' + Math.max(0, Math.round((Date.now() - new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6])) / 60000)) + ' min'; }
+        function cmpJobStart(j) { const m = /^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)$/.exec(j || ''); return m ? +new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : 0; }
+        // 1.0.510: progress = the service's pct when it sends one, else elapsed / typical time (yuki-outfit.log 12-15/16: pose ~3 min,
+        // outfit 2-3.5 min), held at 95 % until the service says done. Replaces the "· N min" text.
+        function cmpOutfitPct(s) {
+            if (typeof s.pct === 'number' && isFinite(s.pct)) return Math.max(0, Math.min(100, s.pct));
+            const t0 = cmpJobStart(s.job) || (CMP.progT0 = CMP.progT0 || Date.now());
+            return Math.max(2, Math.min(95, (Date.now() - t0) / (s.pose ? 180000 : 210000) * 100));
+        }
+        function cmpProgress(t, pct) {
+            cmpNote(t, false, 0); const n = $('#dc-av-note'); if (!n) return;
+            n.classList.add('prog'); n.style.setProperty('--pct', Math.round(pct) + '%'); n.title = Math.round(pct) + '%';
+        }
         function cmpPollOutfit() {
             clearTimeout(CMP.outfitT);
             CMP.outfitT = setTimeout(async () => {
                 let s = {}; try { const tok = await (await cmpFb()).auth.currentUser?.getIdToken(); s = await (await fetch('https://api.luissolutions.us/avatar-outfit/status', { headers: { 'X-Firebase-Token': tok } })).json(); } catch (_) { cmpPollOutfit(); return; }
-                if (s.state === 'generating' || s.state === 'extracting') { cmpNote(String(s.note || 'changing outfit…') + cmpOutfitAge(s.job), false, 0); cmpPollOutfit(); return; }   // 1.0.504 (L 12-14): step note + minutes
+                if (s.state === 'generating' || s.state === 'extracting') { cmpProgress(String(s.note || 'changing outfit…'), cmpOutfitPct(s)); cmpPollOutfit(); return; }   // 1.0.510 (L 12-16): step note + progress bar (was + minutes)
+                CMP.progT0 = 0; const nb = $('#dc-av-note'); if (nb) nb.title = '';
                 if (s.state === 'done') { if (s.pose) { CMP.cfg.pose = s.pose; if (DC.uid) set(ref(database, `${DC.uid}/chat/bot/pose`), s.pose).catch(() => {}); } cmpNote(s.pose ? ('pose: ' + s.pose) : ('new outfit: ' + (s.outfit || '')), false, 8000); if (CMP.key && (cmpDef(CMP.key) || {}).storage) cmpLoad(CMP.key); }
                 else if (s.state === 'failed') cmpNote('outfit change failed - outfit unchanged', true, 10000);
                 else if (s.state === 'unchanged') cmpNote('outfit: ' + (s.note || 'no change'), false, 6000); else cmpNote('');
@@ -7555,7 +7599,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const ts = $('#dc-chat-target'); if (ts) ts.addEventListener('change', () => cmpSync());
             addEventListener('dc-topic', () => cmpSync()); addEventListener('dc-tabmodels', () => cmpSync());   // 1.0.292 bot tab
         })(0);
-        window.__dcCmp = { state: () => ({ flag: CMP.flag, active: cmpActive(), key: CMP.key, loaded: !!CMP.av, pose: CMP.av ? CMP.av.poseName : null, cfg: Object.assign({}, CMP.cfg), acct2d: CMP.acct2d.slice(), acct3d: CMP.acct3d.slice(), front: CMP.front }), say: (t, mood) => cmpSay(t, mood), stop: () => cmpStopSpeaking(), unlock: () => { if (cmpActive() && CMP.cfg.voiceOn !== false) cmpEnsureAudio(true); }, flagReset: () => { CMP.needReset = true; }, front: on => cmpSetFront(on), setPose: p => CMP.av && CMP.av.setPose ? CMP.av.setPose(p) : Promise.resolve(false), preview: o => { Object.assign(CMP.cfg, o || {}); cmpSync(); } };   // test hooks (preview = change the settings on this page only, saves nothing)
+        window.__dcCmp = { state: () => ({ flag: CMP.flag, active: cmpActive(), key: CMP.key, loaded: !!CMP.av, pose: CMP.av ? CMP.av.poseName : null, cfg: Object.assign({}, CMP.cfg), acct2d: CMP.acct2d.slice(), acct3d: CMP.acct3d.slice(), front: CMP.front }), say: (t, mood) => cmpSay(t, mood), stop: () => cmpStopSpeaking(), unlock: () => { if (cmpActive() && CMP.cfg.voiceOn !== false) cmpEnsureAudio(true); }, flagReset: () => { CMP.needReset = true; }, front: on => cmpSetFront(on), setPose: p => CMP.av && CMP.av.setPose ? CMP.av.setPose(p) : Promise.resolve(false), preview: o => { Object.assign(CMP.cfg, o || {}); cmpSync(); }, pollOutfit: () => cmpPollOutfit() };   // test hooks (preview = change the settings on this page only, saves nothing)
         // ---- OFFLINE OUTBOX (2026-09-19, L) -------------------------------------------
         // Firebase holds writes while the page lives, but a reload or a closed tab drops them.
         // On a phone that is the normal case. So: when the browser says we are offline, the

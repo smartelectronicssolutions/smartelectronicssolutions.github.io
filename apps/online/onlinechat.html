@@ -4,7 +4,7 @@
 <head>
   <script>(function(){try{if(localStorage.getItem("ss-theme")==="light")document.documentElement.classList.add("light");var c=localStorage.getItem("oc-colors");if(c==="burgundy"||c==="gray")document.documentElement.classList.add("c-"+c)}catch(e){}})();</script>  <!-- saved light/dark + colour set (1.6.0) before first paint (2026-10-01) -->
     <meta charset="UTF-8">
-    <meta name="version" content="1.6.35">
+    <meta name="version" content="1.6.36">
     <title>Live Chat</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <!-- 1.6.x PWA (like the console): Safari share -> Add to Home Screen opens full screen -->
@@ -1043,6 +1043,32 @@
         import { isWakeOn, setWakeOn, wakeFilter, cleanName } from '../assets/js/wakeword.js?v=20261214w';   // one wake word for console + onlinechat (2026-12-10)
 
         const OLLAMA_URL = 'https://chat.luissolutions.us/chat';
+        // 1.6.36 (L 12-16 "Yuki failed", same as console 1.0.510): the chat POST carries a random request id; when the phone drops
+        // the connection (TypeError "Load failed", never an AbortError) the page asks GET /chat/result?id= every 3 s (at once when
+        // the page is visible again) for up to 3 min with the same Bearer, and uses that reply. The message is NEVER sent again.
+        async function botPostResumable(url, hdrs, payload, signal) {
+            const rid = (crypto.randomUUID && crypto.randomUUID()) || (Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2));
+            try { return await fetch(url, { method: 'POST', headers: hdrs, signal, body: JSON.stringify({ ...payload, rid }) }); }
+            catch (e) {
+                if (!e || e.name === 'AbortError' || !(e instanceof TypeError)) throw e;
+                console.info('[bot-resume] POST dropped (' + (e.message || e) + '), asking for the result of', rid);
+                const rh = hdrs.Authorization ? { Authorization: hdrs.Authorization } : {};
+                const t0 = Date.now(), deadline = t0 + 180000; let seen = false;
+                const wait = () => new Promise(res => { const done = () => { clearTimeout(t); document.removeEventListener('visibilitychange', vis); res(); };
+                    const vis = () => { if (!document.hidden) done(); }; const t = setTimeout(done, 3000); document.addEventListener('visibilitychange', vis); });
+                for (;;) {
+                    if (!document.hidden) { try {
+                        const r = await fetch(url + '/result?id=' + encodeURIComponent(rid), { headers: rh, cache: 'no-store' });
+                        if (r.status === 202) seen = true;
+                        else if (r.status !== 404) { console.info('[bot-resume] got the reply after', Math.round((Date.now() - t0) / 1000), 's'); return r; }
+                        else if (!seen && Date.now() - t0 > 30000) break;   // the server never saw this message: stop early
+                    } catch (_) {} }   // still offline / hidden: try again
+                    if (Date.now() > deadline && (!document.hidden || Date.now() - t0 > 600000)) break;   // hidden at the deadline: one more try when it is back (kept 10 min)
+                    await wait();
+                }
+                throw e;
+            }
+        }
         // LLM model is Firebase-configurable: {uid}/chat/bot/model, else public/chat/bot/model,
         // else this default. Swap models with a data flip — no deploy.
         let BOT_MODEL = 'dolphin3';
@@ -1846,10 +1872,8 @@ Be helpful, friendly, and conversational. Stay in character at all times. Never 
                     const ctl = new AbortController();
                     const tmr = setTimeout(() => ctl.abort(), 180000);
                     try {
-                        const res = await fetch(OLLAMA_URL, {
-                            method: 'POST', headers: hdrs, signal: ctl.signal,
-                            body: JSON.stringify({ model: BOT_MODEL, brain: BOT_BRAIN, stream: false, ...(viaCtx2 ? { ctx: 2 } : {}), ...(voiceOn ? { spoken: true } : {}), messages: msgs })
-                        });
+                        const res = await botPostResumable(OLLAMA_URL, hdrs,
+                            { model: BOT_MODEL, brain: BOT_BRAIN, stream: false, ...(viaCtx2 ? { ctx: 2 } : {}), ...(voiceOn ? { spoken: true } : {}), messages: msgs }, ctl.signal);
                         if (!res.ok) throw new Error(`HTTP ${res.status}`);
                         return await res.json();
                     } finally { clearTimeout(tmr); }
