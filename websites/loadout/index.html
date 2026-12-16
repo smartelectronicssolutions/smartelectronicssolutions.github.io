@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="version" content="1.0.58">
+<meta name="version" content="1.0.59">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0c0f13"><title>Loadout</title>
 <style>
@@ -1138,17 +1138,20 @@ function storyPop(key,title,paras){$("reader").classList.add("open");$("readerTi
   let h="";for(const pp of SP(key,paras))h+="<p style='margin:8px 0;white-space:pre-wrap'>"+esc(pp)+"</p>";$("readerBody").innerHTML=h;}
 function chime(n){try{const ac=new (window.AudioContext||window.webkitAudioContext)();for(let i=0;i<(n||1);i++){const o=ac.createOscillator(),g=ac.createGain();o.type="sine";o.frequency.value=880*Math.pow(1.26,i%4);
   const t=ac.currentTime+i*.09;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.08,t+.01);g.gain.exponentialRampToValueAtTime(.001,t+.6);o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+.65);}setTimeout(()=>ac.close(),(n||1)*120+900);}catch(e){}}
-/* SCENE PLAYER (2026-12-15): generic picture scenes. Does NOTHING unless the signed-in player's private storyPack holds
+/* SCENE PLAYER (2026-12-15): generic picture scenes. Does NOTHING unless public/games/loadout/sharedScenes (everyone)
+   or the signed-in player's private storyPack holds
    scenes = {<id>:{trigger, room?, night?, once?:"day"|"ever", ms?, panels:[{url, orient?:"16x9"|"9x16", ms?, cap?, bubbles?}]}}.
-   Triggers: "van" (open the van), "go:<from>><to>" (walk through a door), "bed3" (triple-tap a bed),
+   Triggers: "van" (open the van), "truck" (walk up to the parked truck), "go:<from>><to>" (walk through a door), "bed3" (triple-tap a bed),
    "house3:<room>" (triple-tap the street house whose door leads to <room>), "talk:<npcId>" (talk to that person; dialogue follows).
    once:"ever" = plays one time per player (kept in {BASE}/play/loadout/scenesSeen/<id>).
    bubbles = [{who?, text, x, y, tail?:"down"|"left"|"right"|"none"}]: comic speech bubbles drawn over the picture,
    x/y = bubble centre in % of the picture; they pop in one by one and the panel waits long enough to read them.
    Playback: auto-advance, slow pan/zoom, crossfade; tap = next panel, Skip / Esc = close. */
-var SCENE=null,SCENESEEN={};
+var SCENE=null,SCENESEEN={},SHAREDSCENES={};
 if(BASE!=="public")onValue(ref(db,GL()+"/scenesSeen"),s=>{SCENESEEN=s.val()||{};},()=>{});
-function sceneFind(trig){const all=(STORYPACK&&STORYPACK.scenes)||{};
+else{try{SCENESEEN=JSON.parse(localStorage.getItem("loadout:scenesSeen")||"{}")||{};}catch(e){}}   /* signed out: "seen" stays on this device, never in the shared node */
+onValue(ref(db,"public/games/loadout/sharedScenes"),s=>{SHAREDSCENES=s.val()||{};},()=>{});   /* scenes for everyone (L 12-15); a player's own storyPack scene with the same id wins */
+function sceneFind(trig){const all=Object.assign({},SHAREDSCENES,(STORYPACK&&STORYPACK.scenes)||{});
   for(const id in all){const sc=all[id];if(!sc||sc.trigger!==trig||!Array.isArray(sc.panels)||!sc.panels.length)continue;
     if(sc.room&&sc.room!==room)continue;if(sc.night&&!(nightAlpha()>0))continue;
     if(sc.once==="day"){let k="";try{k=localStorage.getItem("loadout:scene:"+id)||"";}catch(e){}if(k===new Date().toDateString())continue;}
@@ -1162,7 +1165,7 @@ function scenePlay(trig,after){if(SCENE)return true;const f=sceneFind(trig);if(!
     ps=ps.map(p=>{for(const b of(Array.isArray(p.bubbles)?p.bubbles:[]))if(b&&b.text)said.push((b.who?b.who+": ":"")+b.text);return Object.assign({},p,{bubbles:null});});
     if(after){const _a=after;after=()=>_a(said);}}
   if(sc.once==="day"){try{localStorage.setItem("loadout:scene:"+id,new Date().toDateString());}catch(e){}}
-  if(sc.once==="ever"){SCENESEEN[id]=Date.now();update(ref(db,GL()+"/scenesSeen"),{[id]:SCENESEEN[id]}).catch(()=>{});}
+  if(sc.once==="ever"){SCENESEEN[id]=Date.now();if(BASE==="public"){try{localStorage.setItem("loadout:scenesSeen",JSON.stringify(SCENESEEN));}catch(e){}}else update(ref(db,GL()+"/scenesSeen"),{[id]:SCENESEEN[id]}).catch(()=>{});}
   moveTarget=null;keys.clear();
   let ov=$("sceneView");if(!ov){ov=document.createElement("div");ov.id="sceneView";
     ov.style.cssText="position:fixed;inset:0;z-index:2147483000;background:#000;overflow:hidden;cursor:pointer;opacity:0;transition:opacity .6s;touch-action:none;user-select:none;-webkit-user-select:none";
@@ -1847,7 +1850,8 @@ function pickInteractable(){const cands=[];const add=(cx,cy,py,act)=>cands.push(
   const nid=nearNPC();if(nid){const n=NPCS[nid];add(n.x,n.y-16,n.y-FH*SC+8,()=>showDialogue(nid));}
   const fid=nearFixture();if(fid){const fx=FIXTURES[fid];add(fxCX(fx),fxCY(fx),fx.y-8,()=>fx.kind==="lore"?openLore(fid):fid==="terminal"?openDesk():openReader(fx.kind));}
   const rd=nearReader();if(rd){const d=roomDecor[room][rd.id],c=CAT[d.k]||{w:32,h:32},s=d.s||1;add(d.x+c.w*s/2,d.y+c.h*s/2,d.y-8,()=>openReader(rd.kind==="lib"?"lib":"books"));}
-  if(room==="street"){const sv=STREET_CARS.find(c=>c.k==="van");if(sv){const vr={x:sv.x,y:sv.y+30,w:156,h:66};if(nearR(vr,16))add(vr.x+78,vr.y+30,sv.y+8,()=>openVanStorage());}}
+  if(room==="street"){const sv=STREET_CARS.find(c=>c.k==="van");if(sv){const vr={x:sv.x,y:sv.y+30,w:156,h:66};if(nearR(vr,16))add(vr.x+78,vr.y+30,sv.y+8,()=>openVanStorage());}
+    const st=STREET_CARS.find(c=>c.k==="truck");if(st&&sceneFind("truck")){const tr={x:st.x,y:st.y+30,w:156,h:66};if(nearR(tr,16))add(tr.x+78,tr.y+30,st.y+8,()=>scenePlay("truck"));}}   /* the truck has no room: it only plays its scene */
   if(room==="street"){const hn=hoodNear();if(hn)add(hn.x,hn.y,hn.py,hn.act);}
   {const sn=storeNear();if(sn)add(sn.x,sn.y,sn.y-20,sn.act);}
   {const tn=thNear();if(tn)add(tn.x,tn.y,tn.py,tn.act);}   // TRAINING HALL (2026-11-05) hook
