@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="version" content="1.0.55">
+<meta name="version" content="1.0.57">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0c0f13"><title>Loadout</title>
 <style>
@@ -1137,48 +1137,80 @@ function storyPop(key,title,paras){$("reader").classList.add("open");$("readerTi
 function chime(n){try{const ac=new (window.AudioContext||window.webkitAudioContext)();for(let i=0;i<(n||1);i++){const o=ac.createOscillator(),g=ac.createGain();o.type="sine";o.frequency.value=880*Math.pow(1.26,i%4);
   const t=ac.currentTime+i*.09;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.08,t+.01);g.gain.exponentialRampToValueAtTime(.001,t+.6);o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+.65);}setTimeout(()=>ac.close(),(n||1)*120+900);}catch(e){}}
 /* SCENE PLAYER (2026-12-15): generic picture scenes. Does NOTHING unless the signed-in player's private storyPack holds
-   scenes = {<id>:{trigger, room?, night?, once?:"day", ms?, panels:[{url, orient?:"16x9"|"9x16", ms?, cap?}]}}.
-   Triggers: "van" (open the van), "go:<from>><to>" (walk through a door), "bed3" (triple-tap a bed).
+   scenes = {<id>:{trigger, room?, night?, once?:"day"|"ever", ms?, panels:[{url, orient?:"16x9"|"9x16", ms?, cap?, bubbles?}]}}.
+   Triggers: "van" (open the van), "go:<from>><to>" (walk through a door), "bed3" (triple-tap a bed),
+   "house3:<room>" (triple-tap the street house whose door leads to <room>), "talk:<npcId>" (talk to that person; dialogue follows).
+   once:"ever" = plays one time per player (kept in {BASE}/play/loadout/scenesSeen/<id>).
+   bubbles = [{who?, text, x, y, tail?:"down"|"left"|"right"|"none"}]: comic speech bubbles drawn over the picture,
+   x/y = bubble centre in % of the picture; they pop in one by one and the panel waits long enough to read them.
    Playback: auto-advance, slow pan/zoom, crossfade; tap = next panel, Skip / Esc = close. */
-var SCENE=null;
+var SCENE=null,SCENESEEN={};
+if(BASE!=="public")onValue(ref(db,GL()+"/scenesSeen"),s=>{SCENESEEN=s.val()||{};},()=>{});
 function sceneFind(trig){const all=(STORYPACK&&STORYPACK.scenes)||{};
   for(const id in all){const sc=all[id];if(!sc||sc.trigger!==trig||!Array.isArray(sc.panels)||!sc.panels.length)continue;
     if(sc.room&&sc.room!==room)continue;if(sc.night&&!(nightAlpha()>0))continue;
     if(sc.once==="day"){let k="";try{k=localStorage.getItem("loadout:scene:"+id)||"";}catch(e){}if(k===new Date().toDateString())continue;}
+    if(sc.once==="ever"&&SCENESEEN[id])continue;
     return[id,sc];}
   return null;}
-function scenePlay(trig){if(SCENE)return true;const f=sceneFind(trig);if(!f)return false;const[id,sc]=f;
+function scenePlay(trig,after){if(SCENE)return true;const f=sceneFind(trig);if(!f)return false;const[id,sc]=f;
   const want=innerWidth>=innerHeight?"16x9":"9x16";let ps=sc.panels.filter(p=>p&&p.url&&(!p.orient||p.orient===want));
   if(!ps.length)ps=sc.panels.filter(p=>p&&p.url);if(!ps.length)return false;
   if(sc.once==="day"){try{localStorage.setItem("loadout:scene:"+id,new Date().toDateString());}catch(e){}}
+  if(sc.once==="ever"){SCENESEEN[id]=Date.now();update(ref(db,GL()+"/scenesSeen"),{[id]:SCENESEEN[id]}).catch(()=>{});}
   moveTarget=null;keys.clear();
   let ov=$("sceneView");if(!ov){ov=document.createElement("div");ov.id="sceneView";
     ov.style.cssText="position:fixed;inset:0;z-index:2147483000;background:#000;overflow:hidden;cursor:pointer;opacity:0;transition:opacity .6s;touch-action:none;user-select:none;-webkit-user-select:none";
     ov.innerHTML="<div id='sceneSkip' style='position:absolute;top:max(10px,env(safe-area-inset-top));right:12px;z-index:3;color:#fff;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.35);border-radius:14px;padding:5px 12px;font:600 13px system-ui'>Skip ⏭</div><div id='sceneCap' style='position:absolute;left:0;right:0;bottom:max(18px,env(safe-area-inset-bottom));z-index:3;text-align:center;color:#fff;font:500 16px system-ui;text-shadow:0 1px 4px #000;padding:0 16px'></div>";
-    document.body.appendChild(ov);
+    const cs=document.createElement("style");cs.textContent=".scB{position:absolute;box-sizing:border-box;background:#fff;color:#111;border:.16em solid #111;border-radius:1.1em;padding:.45em .8em;font-weight:700;font-family:'Comic Neue','Comic Sans MS','Chalkboard SE',system-ui,sans-serif;line-height:1.25;text-align:center;box-shadow:.12em .18em 0 rgba(0,0,0,.35);opacity:0;transform:translate(-50%,-50%) scale(.8);transition:opacity .35s,transform .35s cubic-bezier(.3,1.6,.6,1);--tx:50%}"
+      +".scB.on{opacity:1;transform:translate(-50%,-50%) scale(1)}.scB b{display:block;font-size:.7em;letter-spacing:.06em;text-transform:uppercase;color:#7a1f2b;margin-bottom:.1em}"
+      +".scB::before,.scB::after{content:'';position:absolute;top:100%;left:var(--tx);width:0;height:0;border-style:solid}.scB::before{border-width:1.05em .6em 0 .6em;border-color:#111 transparent transparent;margin-left:-.6em}"
+      +".scB::after{border-width:.8em .42em 0 .42em;border-color:#fff transparent transparent;margin-left:-.42em;margin-top:-.2em}.scB.tl{--tx:24%}.scB.tr{--tx:76%}.scB.tn::before,.scB.tn::after{display:none}";
+    ov.appendChild(cs);document.body.appendChild(ov);
     ov.addEventListener("pointerup",e=>{e.stopPropagation();e.preventDefault();if(e.target&&e.target.id==="sceneSkip")sceneEnd();else sceneNext();});
     ov.addEventListener("pointerdown",e=>{e.stopPropagation();});}
   ov.style.display="block";requestAnimationFrame(()=>{ov.style.opacity="1";});
-  SCENE={id,ps,i:-1,ov,ms:sc.ms||6000,t:null};sceneNext();return true;}
+  SCENE={id,ps,i:-1,ov,ms:sc.ms||6000,t:null,after:after||null};sceneNext();return true;}
+const SC_BUB_GAP=1100;   /* ms between bubbles popping in */
 function sceneLayer(p,ms){const ov=SCENE.ov,L=document.createElement("div");
   L.style.cssText="position:absolute;inset:0;opacity:0;transition:opacity 1.2s ease";
   const im=new Image();im.decoding="async";im.alt="";im.draggable=false;
-  im.onload=()=>{const sa=innerWidth/innerHeight,ia=im.naturalWidth/im.naturalHeight,fit=Math.max(sa,ia)/Math.min(sa,ia)<1.4;   /* close aspect = fill + zoom; far = fit over a blurred fill */
-    const s0=1.02,s1=1.14,dx=(Math.random()<.5?-1:1)*2,dy=(Math.random()<.5?-1:1)*1.5,st=(o,blur)=>"position:absolute;inset:0;width:100%;height:100%;object-fit:"+o+";transform-origin:50% 50%;will-change:transform;"+(blur?"filter:blur(24px) brightness(.55);":"")+"transform:scale("+s0+") translate(0,0);transition:transform "+(ms+1400)+"ms linear";
-    if(!fit){const bg=im.cloneNode();bg.style.cssText=st("cover",1);L.appendChild(bg);}
-    im.style.cssText=st(fit?"cover":"contain");L.appendChild(im);
-    requestAnimationFrame(()=>requestAnimationFrame(()=>{L.style.opacity="1";for(const x of L.querySelectorAll("img"))x.style.transform="scale("+s1+") translate("+dx+"%,"+dy+"%)";}));};
+  im.onload=()=>{const W=innerWidth,H=innerHeight,iw=im.naturalWidth,ih=im.naturalHeight,sa=W/H,ia=iw/ih,fit=Math.max(sa,ia)/Math.min(sa,ia)<1.4;   /* close aspect = fill + zoom; far = fit over a blurred fill */
+    const s0=1.02,s1=1.14,dx=(Math.random()<.5?-1:1)*2,dy=(Math.random()<.5?-1:1)*1.5,mv="transform-origin:50% 50%;will-change:transform;transform:scale("+s0+") translate(0,0);transition:transform "+(ms+1400)+"ms linear;";
+    if(!fit){const bg=im.cloneNode();bg.style.cssText="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(24px) brightness(.55);"+mv;L.appendChild(bg);}
+    /* the picture sits in a frame the exact size it is drawn at, so bubbles (in % of the picture) ride the same pan/zoom */
+    const k=fit?Math.max(W/iw,H/ih):Math.min(W/iw,H/ih),fw=iw*k,fh=ih*k,fr=document.createElement("div");
+    fr.style.cssText="position:absolute;left:"+(W-fw)/2+"px;top:"+(H-fh)/2+"px;width:"+fw+"px;height:"+fh+"px;"+mv;
+    im.style.cssText="position:absolute;inset:0;width:100%;height:100%";fr.appendChild(im);L.appendChild(fr);
+    const bs=Array.isArray(p.bubbles)?p.bubbles.filter(b=>b&&b.text):[];
+    if(bs.length){const fs=Math.max(13,Math.min(24,Math.min(fw,fh)*.034)),vw=Math.min(fw,W/s1)/2,vh=Math.min(fh,H/s1)/2,m=fs*.6;   /* visible half-size after the zoom */
+      bs.forEach((b,i)=>{const e=document.createElement("div");e.className="scB"+({left:" tl",right:" tr",none:" tn"}[b.tail]||"");
+        e.style.fontSize=fs+"px";e.style.maxWidth=Math.max(160,Math.min(fw*.46,W*.8))+"px";
+        if(b.who){const w=document.createElement("b");w.textContent=b.who;e.appendChild(w);}e.appendChild(document.createTextNode(b.text));fr.appendChild(e);
+        const bw=e.offsetWidth,bh=e.offsetHeight+(b.tail==="none"?0:fs*1.05),cl=(v,a,z)=>Math.max(a,Math.min(z,v));   /* keep the whole bubble + tail on screen */
+        e.style.left=cl((+b.x||50)/100*fw,fw/2-vw+bw/2+m,fw/2+vw-bw/2-m)+"px";e.style.top=cl((+b.y||20)/100*fh,fh/2-vh+bh/2+m,fh/2+vh-bh/2-m-(b.tail==="none"?0:fs*1.05))+"px";
+        setTimeout(()=>e.classList.add("on"),600+i*SC_BUB_GAP);});}
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{L.style.opacity="1";for(const x of L.querySelectorAll(":scope>img,:scope>div"))x.style.transform="scale("+s1+") translate("+dx+"%,"+dy+"%)";}));};
   im.onerror=()=>{if(SCENE)sceneNext();};im.src=p.url;return L;}
+function sceneMs(p){if(p.ms)return p.ms;const bs=Array.isArray(p.bubbles)?p.bubbles.filter(b=>b&&b.text):[];if(!bs.length)return SCENE.ms;
+  const chars=bs.reduce((a,b)=>a+String(b.text).length,0);return Math.max(SCENE.ms,600+bs.length*SC_BUB_GAP+chars*55+1500);}   /* time to read every bubble */
 function sceneNext(){if(!SCENE)return;clearTimeout(SCENE.t);SCENE.i++;if(SCENE.i>=SCENE.ps.length){sceneEnd();return;}
-  const p=SCENE.ps[SCENE.i],ms=p.ms||SCENE.ms,ov=SCENE.ov,old=[...ov.querySelectorAll(".scL")];
+  const p=SCENE.ps[SCENE.i],ms=sceneMs(p),ov=SCENE.ov,old=[...ov.querySelectorAll(".scL")];
   const L=sceneLayer(p,ms);L.className="scL";ov.insertBefore(L,$("sceneSkip"));$("sceneCap").textContent=p.cap||"";
   for(const o of old){o.style.opacity="0";setTimeout(()=>o.remove(),1300);}
   const nx=SCENE.ps[SCENE.i+1];if(nx){const pre=new Image();pre.src=nx.url;}
   SCENE.t=setTimeout(sceneNext,ms);}
-function sceneEnd(){if(!SCENE)return;clearTimeout(SCENE.t);const ov=SCENE.ov;SCENE=null;ov.style.opacity="0";
-  setTimeout(()=>{if(!SCENE){ov.style.display="none";for(const o of ov.querySelectorAll(".scL"))o.remove();}},650);}
+function sceneEnd(){if(!SCENE)return;clearTimeout(SCENE.t);const ov=SCENE.ov,af=SCENE.after;SCENE=null;ov.style.opacity="0";
+  setTimeout(()=>{if(!SCENE){ov.style.display="none";for(const o of ov.querySelectorAll(".scL"))o.remove();}},650);
+  if(af)setTimeout(()=>{try{af();}catch(e){console.error(e);}},450);}   /* e.g. a talk scene hands over to the normal dialogue */
 addEventListener("keydown",e=>{if(!SCENE)return;e.preventDefault();e.stopImmediatePropagation();if(e.key==="Escape")sceneEnd();else if(e.key===" "||e.key==="Enter"||e.key==="ArrowRight")sceneNext();},true);
 {const _ov=openVanStorage;openVanStorage=function(){if(scenePlay("van"))return;_ov.apply(this,arguments);};}
+{const _sd=showDialogue;showDialogue=function(id){if(scenePlay("talk:"+id,()=>_sd(id)))return;return _sd.apply(this,arguments);};}   /* first talk = comic scene, then the dialogue */
+/* "house3:<room>": the street house a tap lands in -> the street door nearest that house's front -> its room */
+function houseRoomAt(p){if(room!=="street")return null;const h=STREET_HOUSES.find(h=>{const B=houseBox(h);return p.x>=B.x&&p.x<=B.x+B.w&&p.y>=B.y&&p.y<=B.y+B.h;});if(!h)return null;
+  const B=houseBox(h),fx=B.x+B.w/2,fy=B.y+B.h;let best=null,bd=1e9;
+  for(const d of ROOMS.street.doors){if(d.to==="glade"||d.to==="van")continue;const dd=Math.hypot(d.x+d.w/2-fx,d.y+d.h/2-fy);if(dd<bd){bd=dd;best=d;}}
+  return best&&bd<B.w?best.to:null;}
 // --- Prologue: The Van at Dawn ---
 function proStep(k){if(STORY.pro_done||STORY[k])return;setStory(k);chime(1);
   if(STORY.pro_van&&STORY.pro_fuel&&STORY.pro_ticket){setStory("pro_done");setTimeout(()=>{chime(4);storyPop("pro_end","The Van at Dawn",[
@@ -1861,7 +1893,8 @@ function endPtr(e){if(!ptr||(e&&e.pointerId!==ptr.id))return;
     /* scene hook: 3 quick taps on a bed = "bed3" scene (only fires if the private pack has one for here + now) */
     _tap3=(_tap3&&now-_tap3.t<450&&Math.hypot(ptr.cx-_tap3.x,ptr.cy-_tap3.y)<48)?{n:_tap3.n+1,t:now,x:ptr.cx,y:ptr.cy}:{n:1,t:now,x:ptr.cx,y:ptr.cy};
     if(_tap3.n===3){const bp=ptr.p,onBed=decorList(room).some(({d})=>{if(!((d.does&&d.does.t==="sleep")||/(^|_)bed/.test(d.k)))return false;const c=CAT[d.k];if(!c)return false;const s=d.s||1;let w=c.w*s,h=c.h*s;if((d.rot||0)%2){const t=w;w=h;h=t;}return bp.x>=d.x&&bp.x<=d.x+w&&bp.y>=d.y&&bp.y<=d.y+h;});
-      if(onBed&&scenePlay("bed3")){_tap3=null;lastTap=null;moveTarget=null;joy=null;ptr=null;return;}}
+      if(onBed&&scenePlay("bed3")){_tap3=null;lastTap=null;moveTarget=null;joy=null;ptr=null;return;}
+      const hr=houseRoomAt(bp);if(hr&&scenePlay("house3:"+hr)){_tap3=null;lastTap=null;moveTarget=null;joy=null;ptr=null;return;}}
     if(lastTap&&now-lastTap.t<320&&Math.hypot(ptr.cx-lastTap.x,ptr.cy-lastTap.y)<48){
       const act=interactAt(ptr.p);lastTap=null;
       if(act){moveTarget=null;act();}else onPlayTap(ptr.p);
