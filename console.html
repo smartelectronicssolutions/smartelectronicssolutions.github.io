@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.522"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.523"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -253,7 +253,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
            right to indicate there is more there"). The strip scrolls sideways with its scrollbar hidden, so nothing said that tabs
            were off the edge. Two arrows, pinned to the strip's own edges (sticky pseudo-elements: no extra elements, so the code
            that renders and reorders the chips is untouched). Each shows ONLY while tabs are hidden on that side (.more-l / .more-r,
-           set by syncTopicArrows on scroll, resize and every re-render). Tapping an arrow slides the strip most of a screen that way.
+           set by syncTopicArrows on scroll, resize and every re-render). Tapping an arrow slides the strip most of a screen that way; double-tap = all the way (1.0.523).
            Negative margins = the arrows take no room, so the chips do not shift when one appears. */
         .dc-topics::before, .dc-topics::after { display: none; position: sticky; z-index: 3; flex: 0 0 22px; width: 22px; align-self: stretch;
             align-items: center; justify-content: center; font-size: 1.05rem; font-weight: 700; line-height: 1; color: var(--dc-purple); cursor: pointer; }
@@ -4123,9 +4123,15 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             window.addEventListener('resize', sync);
             if (window.MutationObserver) new MutationObserver(() => requestAnimationFrame(sync)).observe(bar, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
             // a tap on an arrow lands on the strip itself (pseudo-elements have no target of their own): near an edge that shows one = slide
+            // 1.0.523 (L 12-17 "if I double click them have it go all the way"): a 2nd tap on the same arrow within 400 ms = jump to that end.
+            // Timed by hand, not e.detail/dblclick: the 1st tap's smooth slide may hide the arrow before a dblclick event would fire.
+            let lastSide = '', lastAt = 0;
             bar.addEventListener('click', e => { if (e.target !== bar) return; const r = bar.getBoundingClientRect(), step = Math.max(120, bar.clientWidth * 0.7);
-                if (bar.classList.contains('more-l') && e.clientX - r.left < 30) bar.scrollBy({ left: -step, behavior: 'smooth' });
-                else if (bar.classList.contains('more-r') && r.right - e.clientX < 30) bar.scrollBy({ left: step, behavior: 'smooth' }); });
+                const side = (e.clientX - r.left < 30) ? 'l' : (r.right - e.clientX < 30) ? 'r' : ''; if (!side) return;
+                const now = Date.now(), dbl = side === lastSide && now - lastAt < 400; lastSide = side; lastAt = dbl ? 0 : now;
+                if (dbl) { bar.scrollTo({ left: side === 'l' ? 0 : bar.scrollWidth, behavior: 'smooth' }); return; }
+                if (side === 'l' && bar.classList.contains('more-l')) bar.scrollBy({ left: -step, behavior: 'smooth' });
+                else if (side === 'r' && bar.classList.contains('more-r')) bar.scrollBy({ left: step, behavior: 'smooth' }); });
             setTimeout(sync, 0); setTimeout(sync, 600);
         })();
         (function () {
