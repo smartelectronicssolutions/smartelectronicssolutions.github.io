@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.525"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.526"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -2584,7 +2584,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const patch = {};
             for (const [jid, j] of Object.entries(jobs)) {
                 if (j && typeof j === 'object' && j.topic === oldName &&
-                    (j.status === 'queued' || j.status === 'running')) patch[`${jid}/topic`] = to;
+                    (j.status === 'queued' || j.status === 'running' || j.status === 'helping')) patch[`${jid}/topic`] = to;
             }
             const n = Object.keys(patch).length;
             if (n) { try { await update(ref(database, `${DC.base}/jobs`), patch); } catch (_) { return 0; } }
@@ -6393,10 +6393,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const lastEl = [...els].sort((x, y) => (((DC.chatTurns || {})[y.dataset.k] || {}).ts || 0) - (((DC.chatTurns || {})[x.dataset.k] || {}).ts || 0))[0];   // the newest thinking bubble
             els.forEach(el => {
                 const t = (DC.chatTurns || {})[el.dataset.k] || {}, j = DC.pendJob[el.dataset.k] || {};
-                const since = j.startedAt || t.ts || Date.now();
+                const since = j.startedAt || (j.status === 'helping' ? j.helpAt : 0) || t.ts || Date.now();
                 const heard = j.voice && j.voice.text ? '🎙 heard: "' + String(j.voice.text).slice(0, 140) + (String(j.voice.text).length > 140 ? '…' : '') + '"' : '';   // voice note transcript (daemon 0.46)
                 const prog = j.progress ? String(j.progress).replace(/^working\s*[—-]\s*[\dhms ]+elapsed,?\s*/i, '').slice(0, 90) : '';
-                const parts = ['⏳ ' + fmtEl(Date.now() - since) + (j.startedAt ? '' : ' queued'), prog, heard, ...(el === lastEl ? [tok, fb, back] : []), j.ping ? pingVia : ''].filter(Boolean);
+                const parts = ['⏳ ' + fmtEl(Date.now() - since) + (j.startedAt || j.status === 'helping' ? '' : ' queued'), prog, heard, ...(el === lastEl ? [tok, fb, back] : []), j.ping ? pingVia : ''].filter(Boolean);
                 const open = !!(DC.waitOpen && DC.waitOpen[el.dataset.k]);   // tap a thinking bubble = full status + timing (L 2026-12-03)
                 el.classList.toggle('open', open);
                 el.title = open ? 'thinking details' : 'tap for details';
@@ -6477,7 +6477,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 .filter(x => x.j && turns[x.k] && turns[x.k].pending && (x.j.status === 'running' || x.j.status === 'queued' || x.j.status === 'helping' || !x.j.status));   // 1.0.525 helping = a helper took it off its tab (ops/queue-watch)
             const isWait = x => x.j.status !== 'helping' && (!x.j.startedAt || x.j.status === 'queued' || !!x.j.waitingInLine)
                 || /^(?:waiting in line\b|⏸\s*(?:held|paused))/i.test(String(x.j.progress || ''));
-            const run = jobs.filter(x => !isWait(x)).sort((a, b) => (a.j.startedAt || 0) - (b.j.startedAt || 0));
+            const run = jobs.filter(x => !isWait(x)).sort((a, b) => (a.j.startedAt || a.j.helpAt || 0) - (b.j.startedAt || b.j.helpAt || 0));
             const que = jobs.filter(isWait).sort((a, b) => (Number(b.j.priority) || 0) - (Number(a.j.priority) || 0)
                 || (a.j.createdAt || a.t.ts || 0) - (b.j.createdAt || b.t.ts || 0)
                 || String(a.k).localeCompare(String(b.k)));
@@ -7419,7 +7419,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             CMP.fitSaid = CMP.fitSaid || {}; if (CMP.fitSaid[s.job]) return; CMP.fitSaid[s.job] = 1;
             const why = String(s.note || '').replace(/\s+/g, ' ').trim().slice(0, 140);
             const text = `⚠ Outfit change failed${why ? ' (' + why + ')' : ''} - I'm still in my old outfit.`;
-            try { const r = push(ref(database, c.turns)); await set(r, { s: 'D', who: DC.botWho || 'Bot', ts: Date.now(), local: true, brainAI: 'local', ...(c.tpc || {}), ...(await encFields((c.tpc || {}).topic || '', text)) }); } catch (e) { console.warn('[companion] fail line not saved:', e && e.message); }
+            try { const r = push(ref(database, c.turns)); await set(r, { s: 'D', who: DC.botWho || 'Bot', ts: Date.now(), local: true, err: true, brainAI: 'local', ...(c.tpc || {}), ...(await encFields((c.tpc || {}).topic || '', text)) }); } catch (e) { console.warn('[companion] fail line not saved:', e && e.message); }
         }
         function cmpPollOutfit(ctx) {
             if (ctx) CMP.fitCtx = ctx;
@@ -7541,7 +7541,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                 const c = await cmpPicCfg(), thing = kind === 'img' && (opt && typeof opt.thing === 'boolean' ? opt.thing : cmpPicThing(req));
                 // 1.0.445: explicit only with nsfw on AND his words asking (his own message too - her scene softens it)
                 const explicit = kind === 'img' && !thing && c.nsfw && CMP_EXPLICIT_RE.test(req + ' ' + ((opt && opt.ask) || ''));
-                const wear = !thing && !explicit && c.outfit && !CMP_WEAR_RE.test(req + ' ' + ((opt && opt.ask) || '')) ? `, (wearing ${c.outfit}:1.2)` : '';   // 1.0.519
+                const wearSrc = (opt && typeof opt.ask === 'string') ? opt.ask : req;
+                const wear = !thing && !explicit && c.outfit && !CMP_WEAR_RE.test(wearSrc) ? `, (wearing ${c.outfit}:1.2)` : '';   // 1.0.519 / 1.0.526: only his ask suppresses outfits.json, not bot scene prose
                 const charP = explicit ? cmpTidy(c.char.replace(CMP_CLOTHING_RE, '')) + ', nude, (explicit:1.2), (perfect anatomy:1.3), (correct proportions:1.3)' : c.char + wear;
                 if (explicit) c.neg = cmpTidy(c.neg.replace(CMP_NUDE_RE, ''));
                 const prompt = thing ? `(masterpiece:1.4), (best quality:1.4), ${cmpPicScene(req)}, (no humans:1.5), detailed, anime style` : `${charP}, ${cmpPicScene(req)}`;
@@ -8050,7 +8051,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     try {
                         const oldId = editTurn.jobId, jr = ref(database, `${DC.base}/jobs/${oldId}`);
                         const j0 = (await get(jr)).val() || {};
-                        if (j0.status === 'queued' || j0.status === 'running')
+                        if (j0.status === 'queued' || j0.status === 'running' || j0.status === 'helping')
                             await update(jr, { cancel: true, reply: 'superseded by an edit' });
                         // The bubble goes either way - whether the job was cancelled, or was
                         // already finished/failed/missing. Nothing may sit pending with nothing
@@ -8650,10 +8651,11 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             // so the name can sit in data-topic as is; a name that matches an existing tab case-insensitively uses that tab's spelling.
             const tabGo = (label, name) => { name = name.trim(); if (!name) return null;
                 const hit = Object.values(DC.topicList || {}).map(v => v && v.name).filter(Boolean).find(n => esc(n).toLowerCase() === name.toLowerCase());
+                if (!hit && name.toLowerCase() === 'all') return `<a href="#" class="dc-tp dc-tabgo" data-topic="" title="open All">↪ ${label}</a>`;
                 const nm = hit ? esc(hit) : name;
                 return `<a href="#" class="dc-tp dc-tabgo" data-topic="${nm}" title="open the # ${nm} tab">↪ ${label}</a>`; };
             return (h || '')
-                .replace(/\[([^\]\n]{1,160})\]\(tab:([^)\n]{1,60})\)/g, (m, label, name) => tabGo(label, name) || m)
+                .replace(/\[([^\]\n]{1,160})\]\(tab:([^)<>\n]{1,60})\)/g, (m, label, name) => tabGo(label, name) || m)
                 .replace(/\[([^\]\n]{1,160})\]\(tel:(\+?[\d().\- ]{7,20})\)/g, (m, label, num) => tel(num, label) || m)
                 .replace(/(^|[\s(>])((?:\+?1[-. ])?\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4})(?=$|[\s<.,;:!?)])/g, (m, pre, num) => { const link = tel(num, num); return link ? pre + link : m; })
                 .replace(/\[([^\]\n]{1,160})\]\((https?:\/\/[^\s)]+)\)/gi, (m, label, url) => a(url, label) || m)
