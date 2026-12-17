@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="version" content="1.0.66">
+<meta name="version" content="1.0.68">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0c0f13"><title>Loadout</title>
 <style>
@@ -857,8 +857,8 @@ const ROOMS={
   traininghall:{name:"Training Hall",floor:"oak",doors:[{to:"street",x:232,y:482,w:48,h:22,entry:[256,446]}]},   // TRAINING HALL (2026-11-05): demo-only tutorial room
   store54:{name:"Store Fifty-Four",floor:"concrete",big:{w:960,h:640},doors:[{to:"street",x:470,y:648,w:60,h:24,entry:[662,566]}]},
   glade:{name:"The Glade",floor:"grass",doors:[{to:"street",x:232,y:476,w:48,h:28,entry:[256,60]}]},
-  erikhouse:{name:"Erik's Place",floor:"wood",doors:[{to:"street",x:232,y:482,w:48,h:22,entry:[104,150]},{to:"homeup",x:20,y:430,w:24,h:48,entry:[60,454]}]},   // L 12-16: ground floor of L's house; door 1 = stairs up
-  homeup:{name:"Upstairs",floor:"wood",doors:[{to:"erikhouse",x:232,y:480,w:48,h:24,entry:[256,440]},{to:"yourroom",x:20,y:232,w:24,h:48,entry:[60,256]},{to:"homeoffice",x:468,y:232,w:24,h:48,entry:[452,256]},{to:"homebath",x:232,y:24,w:48,h:22,entry:[256,70]}]},   // L 12-16: landing; 0 stairs down, 1 your room (left), 2 office (right), 3 bath (centre back)
+  erikhouse:{name:"Home · Downstairs (Erik)",floor:"wood",doors:[{to:"street",x:232,y:482,w:48,h:22,entry:[104,150]},{to:"homeup",x:20,y:430,w:24,h:48,entry:[60,454]}]},   // L 12-16: ground floor of L's house; door 1 = stairs up
+  homeup:{name:"Home · Upstairs (Luis)",floor:"wood",doors:[{to:"erikhouse",x:232,y:480,w:48,h:24,entry:[256,440]},{to:"yourroom",x:20,y:232,w:24,h:48,entry:[60,256]},{to:"homeoffice",x:468,y:232,w:24,h:48,entry:[452,256]},{to:"homebath",x:232,y:24,w:48,h:22,entry:[256,70]}]},   // L 12-16: landing; 0 stairs down, 1 your room (left), 2 office (right), 3 bath (centre back)
   homeoffice:{name:"Office",floor:"wood",doors:[{to:"homeup",x:232,y:480,w:48,h:24,entry:[256,440]}]},
   homebath:{name:"Bath",floor:"tile",doors:[{to:"homeup",x:232,y:480,w:48,h:24,entry:[256,440]}]},
   westhouse:{name:"Next Door",floor:"wood",doors:[{to:"street",x:232,y:482,w:48,h:22,entry:[256,440]}]},   // L 12-16: the west neighbour (street door 0), empty
@@ -1956,7 +1956,7 @@ function endPtr(e){if(!ptr||(e&&e.pointerId!==ptr.id))return;
     _tap3=(_tap3&&now-_tap3.t<450&&Math.hypot(ptr.cx-_tap3.x,ptr.cy-_tap3.y)<48)?{n:_tap3.n+1,t:now,x:ptr.cx,y:ptr.cy}:{n:1,t:now,x:ptr.cx,y:ptr.cy};
     if(_tap3.n===3){const bp=ptr.p,onBed=decorList(room).some(({d})=>{if(!((d.does&&d.does.t==="sleep")||/(^|_)bed/.test(d.k)))return false;const c=CAT[d.k];if(!c)return false;const s=d.s||1;let w=c.w*s,h=c.h*s;if((d.rot||0)%2){const t=w;w=h;h=t;}return bp.x>=d.x&&bp.x<=d.x+w&&bp.y>=d.y&&bp.y<=d.y+h;});
       if(onBed&&scenePlay("bed3")){_tap3=null;lastTap=null;moveTarget=null;joy=null;ptr=null;return;}
-      const hr=houseRoomAt(bp);if(hr&&scenePlay("house3:"+hr)){_tap3=null;lastTap=null;moveTarget=null;joy=null;ptr=null;return;}}
+      const hr=houseRoomAt(bp);if(hr&&(scenePlay("house3:"+hr)||(hr==="erikhouse"&&scenePlay("house3:yourroom")))){   /* L 12-17: the shared house (Erik down, Luis up) still fires the old house3:yourroom scenes */_tap3=null;lastTap=null;moveTarget=null;joy=null;ptr=null;return;}}
     if(lastTap&&now-lastTap.t<320&&Math.hypot(ptr.cx-lastTap.x,ptr.cy-lastTap.y)<48){
       const act=interactAt(ptr.p);lastTap=null;
       if(act){moveTarget=null;act();}else onPlayTap(ptr.p);
@@ -2241,6 +2241,7 @@ function render(){const R=ROOMS[room];
       drawWalls();}
     for(const {d} of decorList(room))if(isFlat(d.k))drawDecorItem(d);
     for(const key in (WALLS[room]||{})){const p=key.split("_");drawWallCell(+p[0],+p[1]);}
+    drawHomeStairs();
     for(const d of R.doors)drawDoor(d);
     ctx=_m;}
   ctx.drawImage(_bgc,0,0);
@@ -2273,7 +2274,7 @@ function render(){const R=ROOMS[room];
   if(room==="traininghall")drawTHHud();   // TRAINING HALL (2026-11-05) hook
   ctx.fillStyle="rgba(255,255,255,.28)";ctx.font="7px 'Pixelify Sans',monospace";ctx.textAlign="left";ctx.fillText("build b133",4,H-4);
   if(editMode)drawEditOverlay();}
-function drawDecorItem(d){const im=catImg[d.k];if(!im||!im.complete)return;const s=d.s||1;const c=CAT[d.k];if(!c)return;const w=c.w*s,h=c.h*s,rot=(d.rot||0),fl=d.flip?-1:1;
+function drawDecorItem(d){const im=catImg[d.k];if(!im||!im.complete||!im.naturalWidth)return;   /* L 12-17: a broken image threw here and froze the whole room draw (Erik's floor) */const s=d.s||1;const c=CAT[d.k];if(!c)return;const w=c.w*s,h=c.h*s,rot=(d.rot||0),fl=d.flip?-1:1;
   if(rot||d.flip){ctx.save();ctx.translate(Math.round(d.x)+w/2,Math.round(d.y)+h/2);ctx.rotate(rot*Math.PI/2);ctx.scale(fl,1);ctx.imageSmoothingEnabled=false;ctx.drawImage(im,-w/2,-h/2,w,h);ctx.restore();}
   else ctx.drawImage(im,Math.round(d.x),Math.round(d.y),w,h);
   if(d.store||d.storeArea){const bx=Math.round(d.x+c.w*s/2),by=Math.round(d.y+4);ctx.fillStyle="rgba(242,165,65,.9)";ctx.beginPath();ctx.arc(bx,by,7,0,7);ctx.fill();ctx.fillStyle="#0c0f13";ctx.font="9px 'Pixelify Sans',monospace";ctx.textAlign="center";ctx.fillText(d.storeArea?"▣":"▤",bx,by+3);ctx.textAlign="left";}}
@@ -2282,6 +2283,16 @@ function drawFtile(gx,gy,fkey){const im=floorImg[fkey];if(!im||!im.complete)retu
 function drawWalls(){const W=worldW(),H=worldH();ctx.fillStyle="#0e1216";ctx.fillRect(0,0,W,ROOMR.y-8);ctx.fillRect(0,ROOMR.y+ROOMR.h+8,W,H);ctx.fillRect(0,0,ROOMR.x-8,H);ctx.fillRect(ROOMR.x+ROOMR.w+8,0,W,H);
   ctx.strokeStyle="#2a313b";ctx.lineWidth=2;ctx.strokeRect(ROOMR.x-6,ROOMR.y-6,ROOMR.w+12,ROOMR.h+12);ctx.strokeStyle="rgba(242,165,65,.16)";ctx.strokeRect(ROOMR.x-2,ROOMR.y-2,ROOMR.w+4,ROOMR.h+4);}
 function px(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(x,y,w,h);}
+/* L 12-17 HOME STAIRS: the one house has 2 floors (erikhouse = Erik, homeup = Luis). Draw the stair doorway on both
+   floors (over the wall cells) so you can see where to go; steps run along the door's long side. */
+function drawHomeStairs(){const up=room==="erikhouse"?"homeup":room==="homeup"?"erikhouse":null;if(!up)return;
+  const d=(ROOMS[room].doors||[]).find(q=>q.to===up);if(!d)return;const r=doorHitRect(d),vert=r.h>r.w,n=6;
+  px(r.x-2,r.y-2,r.w+4,r.h+4,"#2e2822");
+  for(let i=0;i<n;i++){const k=room==="erikhouse"?i:n-1-i,c=["#a8794a","#9a6d42","#8c623b","#7d5734","#6e4c2d","#5f4126"][k];
+    if(vert)px(r.x+Math.round(i*r.w/n),r.y,Math.ceil(r.w/n),r.h,c);else px(r.x,r.y+Math.round(i*r.h/n),r.w,Math.ceil(r.h/n),c);}
+  ctx.font="8px 'Pixelify Sans',monospace";ctx.textAlign="center";ctx.lineWidth=3;ctx.strokeStyle="#3a1c08";ctx.fillStyle="#ffe9b8";
+  const t=room==="erikhouse"?"▲ UP":"▼ DOWN",tx=r.x+r.w/2+(vert?r.w/2+18:0),ty=vert?r.y+r.h/2+3:r.y-6;
+  ctx.strokeText(t,tx,ty);ctx.fillText(t,tx,ty);ctx.textAlign="left";}
 // HOUSE ART (2026-10-18, L: "more detailed, like the pixel art in the packs"): drawn once per roof colour into a
 // 75x58 art canvas (one art px = 2 world px) - lap siding, shingle rows, brick chimney, framed windows + shutters,
 // panelled door, stone footing, dark outline - then cached. Same 150x116 footprint + door spot as before.
@@ -2406,10 +2417,15 @@ function drawStreet(){const W=worldW(),H=worldH();
   drawTHEntrance();   // TRAINING HALL (2026-11-05) hook
 }
 const STREET_ROAD={y:170,h:52};
-const STREET_HOUSES=[{at:[59,28],roof:["#3a3e46","#464b54"],style:"ranch",wall:"#9c4a3a",lab:"house_erik",def:"ERIK'S"},   /* b111 styles: Erik = brick ranch */
-  {at:[287,28],roof:["#8a3f34","#9c4a3d"],style:"twostory",wall:"#e6e1d6",lab:"house_kevin",def:"KEVIN'S"},                       /* Kevin = big 2-story colonial */
-  {at:[59,424],roof:["#356a5a","#3f7c6a"],style:"cottage",lab:"house_luis",def:"LUIS'S"},
-  {at:[287,424],roof:["#5a3a7a","#6a4a8c"],style:"modern",lab:"house_nick",def:"NICK'S"},                                           /* Nick = modern flat-roof */
+// L 12-17 "my room should be a house with 2 floors Erik and Luis, rearrange the neighborhood": ONE home = house_luis
+// (2-story, grey roof, cream siding, by the van lot; floor 1 = erikhouse/Erik, floor 2 = homeup/Luis). Kevin and Nick
+// live in their own hoods (hood_woods / hood_south), so the old ERIK'S/KEVIN'S/NICK'S street slots are plain neighbours
+// now (lab keys kept so saved positions + doors still match). Real block: small 1-story houses across the road, a
+// brown hip-roof ranch on the corner by the junction.
+const STREET_HOUSES=[{at:[59,28],roof:["#3a3e46","#464b54"],style:"ranch",wall:"#d8d4c8",lab:"house_erik",def:"NEIGHBOR"},   /* across the road: 1-story, dark grey gable, light siding */
+  {at:[287,28],roof:["#4a4f57","#585e67"],style:"cottage",wall:"#c9d2d6",lab:"house_kevin",def:"NEIGHBOR"},                     /* across the road: small 1-story */
+  {at:[59,424],roof:["#5a5f66","#6b7079"],style:"twostory",wall:"#e9dfc6",lab:"house_luis",def:"ERIK & LUIS"},                 /* HOME: Erik downstairs, Luis upstairs */
+  {at:[287,424],roof:["#6a4a2e","#7a5836"],style:"ranch",wall:"#b89a78",lab:"house_nick",def:"NEIGHBOR"},                       /* next door on the corner: brown ranch */
   {at:[587,424],roof:["#7a5a2a","#8c6a34"],style:"cottage",wall:"#a9b3ba",lab:"house_dispatch",def:"SETH'S DISPATCH"},             /* grey-blue siding */
   {at:[59,788],roof:["#4a6a8a","#5a7a9c"],style:"cottage",wall:"#e3cf8a",lab:"house_sale",def:"FOR SALE"}];                       /* butter-yellow siding */
 const STREET_CARS=[{k:"van",x:584,y:258},{k:"truck",x:812,y:258}];   // edit mode drags them; saved positions override (streetCars/<i>)
