@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.524"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.525"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -655,6 +655,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         /* 1.0.361 (L 11-26 "add a number to the end ... a spinning wheel to the ones that are processing"): row number at the
            right end + a CSS ring on running rows. Reduced motion = a still ring. */
         .dc-now .dc-now-list .dc-now-n { margin-left: auto; flex: none; opacity: .7; font-variant-numeric: tabular-nums; padding-left: 6px; }
+        /* 1.0.525 (L 12-17 "why is the line spacing different from queued to spinning?"): the bare ⏳ emoji set a 20px line box,
+           the spinner row 14px. The emoji sits in its own line-height:1 box now and every row has the same min-height. */
+        .dc-now .dc-now-list .dc-now-go { min-height: 1.6em; }
+        .dc-now .dc-now-list .dc-qi { flex: none; font-style: normal; line-height: 1; font-size: .9em; width: 1em; text-align: center; }
         .dc-now .dc-now-list .dc-spin { flex: none; width: .85em; height: .85em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: dcSpin .9s linear infinite; }
         @keyframes dcSpin { to { transform: rotate(360deg); } }
         @media (prefers-reduced-motion: reduce) { .dc-now .dc-now-list .dc-spin { animation: none; } }
@@ -6413,7 +6417,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
         }
         function waitDetail(t, j, since, extra) {
             const now = Date.now(), at = ms => new Date(ms).toLocaleTimeString(), mode = j.encKey || 'uid';
-            const state = j.status === 'running' || j.startedAt ? 'working' : j.status === 'queued' || !j.status ? 'waiting in the queue' : String(j.status);
+            const state = j.status === 'helping' ? ('⇄ ' + (j.helpBy || 'a helper') + ' is on it') : j.status === 'running' || j.startedAt ? 'working' : j.status === 'queued' || !j.status ? 'waiting in the queue' : String(j.status);
             const prog = j.progress ? String(j.progress).replace(/^⏳\s*/, '') : '';
             const L = ['\u23f3 ' + fmtEl(now - since) + ' - ' + state];
             L.push('doing now: ' + (prog || (j.startedAt ? 'thinking / preparing next step' : 'waiting in queue')));
@@ -6470,8 +6474,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const el = document.getElementById('dc-now'); if (!el) return;
             const turns = DC.chatTurns || {};
             const jobs = Object.entries(DC.pendJob || {}).map(([k, j]) => ({ k, j, t: turns[k] || {} }))
-                .filter(x => x.j && turns[x.k] && turns[x.k].pending && (x.j.status === 'running' || x.j.status === 'queued' || !x.j.status));
-            const isWait = x => !x.j.startedAt || x.j.status === 'queued' || !!x.j.waitingInLine
+                .filter(x => x.j && turns[x.k] && turns[x.k].pending && (x.j.status === 'running' || x.j.status === 'queued' || x.j.status === 'helping' || !x.j.status));   // 1.0.525 helping = a helper took it off its tab (ops/queue-watch)
+            const isWait = x => x.j.status !== 'helping' && (!x.j.startedAt || x.j.status === 'queued' || !!x.j.waitingInLine)
                 || /^(?:waiting in line\b|⏸\s*(?:held|paused))/i.test(String(x.j.progress || ''));
             const run = jobs.filter(x => !isWait(x)).sort((a, b) => (a.j.startedAt || 0) - (b.j.startedAt || 0));
             const que = jobs.filter(isWait).sort((a, b) => (Number(b.j.priority) || 0) - (Number(a.j.priority) || 0)
@@ -6480,7 +6484,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             const wait = Object.entries(DC.waiting || {}).sort((a, b) => (a[1].since || 0) - (b[1].since || 0));
             if (!run.length && !que.length && !wait.length) { el.hidden = true; el.classList.remove('open'); return; }
             const head = x => { let w = x.j.rough || x.j.enhanced || ''; if (encIsBlob(w)) { const o = encPeek(w, x.j.encKey || 'uid'); w = o === null ? '\u{1F512} message' : o; }   // enc-all: never a blob on the strip
-                return (x.t.topic ? x.t.topic + ': ' : '') + String(w).replace(/\s+/g, ' ').slice(0, 44); };
+                return (x.j.status === 'helping' && x.j.helpBy ? x.j.helpBy + ' ⇄ ' : '') + (x.t.topic ? x.t.topic + ': ' : '') + String(w).replace(/\s+/g, ' ').slice(0, 44); };   // 1.0.525 (L 12-17 'in working it said the tab name'): a job a helper took reads 'Neon ⇄ Telaid: ...'
             const line = [
                 run.length ? '⚙ working ' + run.length : '',   // just the count: the message + timer are already in its thinking bubble (L 2026-10-21 "redundant"); tap the strip for the list
                 que.length ? '⏳ queued ' + que.length : '',
@@ -6507,7 +6511,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
                     que.map((x, i) => {
                         const jid = x.t.jobId || '', p = Number(x.j.priority) || 0;
                         const cls = 'dc-now-go' + (p > 0 ? ' prio' : '') + (jid && DC._nowBumpedJid === jid ? ' bumped' : '');
-                        return `<div class="${cls}" data-state="que" data-k="${esc(x.k)}" data-jid="${esc(jid)}" data-topic="${esc(x.t.topic || '')}" title="tap to go to this message · triple-tap to move first in line" style="cursor:pointer">⏳ <span>${esc(head(x))}</span><b class="dc-now-n">${esc(qLabel(x, i))}</b></div>`;
+                        return `<div class="${cls}" data-state="que" data-k="${esc(x.k)}" data-jid="${esc(jid)}" data-topic="${esc(x.t.topic || '')}" title="tap to go to this message · triple-tap to move first in line" style="cursor:pointer"><i class="dc-qi" aria-hidden="true">⏳</i> <span>${esc(head(x))}</span><b class="dc-now-n">${esc(qLabel(x, i))}</b></div>`;
                     }).join('') +
                     wait.map(([k, w]) => `<div class="dc-now-wait" data-k="${esc(k)}" title="tap to answer it"><span>🙋 ${w.tab ? esc(w.tab) + ': ' : ''}${esc(w.text || '')}</span><button type="button" class="dc-now-done" data-k="${esc(k)}" title="done, drop it">✓</button></div>`).join('');
                 if (el.dataset.listSig !== listHtml) { listEl.innerHTML = listHtml; el.dataset.listSig = listHtml; }
