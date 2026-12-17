@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.519"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.520"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -6825,7 +6825,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             await update(pendRef, { ...encR, ...(isErr ? { err: true } : {}), pending: null, ts: Date.now() });
             $('#dc-chat-status').textContent = '';
             // 1.0.356: what she really started on the server this turn (her change_outfit / change_pose / generate_picture tools)
-            try { if (acts && acts.outfit) { cmpNote('changing outfit…', false, 0); cmpPollOutfit(); } } catch (_) {}
+            try { if (acts && acts.outfit) { cmpNote('changing outfit…', false, 0); cmpPollOutfit({ tpc, turns }); } } catch (_) {}
             try { if (acts && acts.pose) { const np = String(acts.pose.pose || 'stand'); CMP.cfg.pose = np; if (DC.uid) set(ref(database, `${DC.uid}/chat/bot/pose`), np).catch(() => {}); if (acts.pose.ready && CMP.av && CMP.av.setPose) CMP.av.setPose(np); else if (acts.pose.job) { cmpNote('changing pose…', false, 0); cmpPollOutfit(); } } } catch (_) {}
             try { if (acts && acts.picture && acts.picture.scene && window.__dcCmpPic) window.__dcCmpPic.run('img', String(acts.picture.scene), tpc, turns, { quiet: true, thing: acts.picture.of_you === false, ask: prompt }).catch(() => {}); } catch (_) {}
         }
@@ -7389,14 +7389,27 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
             cmpNote(t, false, 0); const n = $('#dc-av-note'); if (!n) return;
             n.classList.add('prog'); n.style.setProperty('--pct', Math.round(pct) + '%'); n.title = Math.round(pct) + '%';
         }
-        function cmpPollOutfit() {
+        // 1.0.520 (L 12-17 "lost outfit text" / no failure note): her reply already says she is changing before the job runs, and a
+        // failed job only flashed a 10 s note on the avatar - with the phone asleep or the avatar hidden he never saw it. A job she
+        // started from a tab (ctx = {tpc, turns}) now also leaves one sealed line in THAT tab when it fails (once per job id).
+        async function cmpFitFailLine(s) {
+            const c = CMP.fitCtx; CMP.fitCtx = null;
+            if (!c || !c.turns || !s || !s.job) return;
+            CMP.fitSaid = CMP.fitSaid || {}; if (CMP.fitSaid[s.job]) return; CMP.fitSaid[s.job] = 1;
+            const why = String(s.note || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+            const text = `⚠ Outfit change failed${why ? ' (' + why + ')' : ''} - I'm still in my old outfit.`;
+            try { const r = push(ref(database, c.turns)); await set(r, { s: 'D', who: DC.botWho || 'Bot', ts: Date.now(), local: true, brainAI: 'local', ...(c.tpc || {}), ...(await encFields((c.tpc || {}).topic || '', text)) }); } catch (e) { console.warn('[companion] fail line not saved:', e && e.message); }
+        }
+        function cmpPollOutfit(ctx) {
+            if (ctx) CMP.fitCtx = ctx;
             clearTimeout(CMP.outfitT);
             CMP.outfitT = setTimeout(async () => {
                 let s = {}; try { const tok = await (await cmpFb()).auth.currentUser?.getIdToken(); s = await (await fetch('https://api.luissolutions.us/avatar-outfit/status', { headers: { 'X-Firebase-Token': tok } })).json(); } catch (_) { cmpPollOutfit(); return; }
                 if (s.state === 'generating' || s.state === 'extracting') { cmpProgress(String(s.note || 'changing outfit…'), cmpOutfitPct(s)); cmpPollOutfit(); return; }   // 1.0.510 (L 12-16): step note + progress bar (was + minutes)
                 CMP.progT0 = 0; const nb = $('#dc-av-note'); if (nb) nb.title = '';
+                if (s.state !== 'failed') CMP.fitCtx = null;   // 1.0.520: only a failure uses the tab it started from
                 if (s.state === 'done') { if (s.pose) { CMP.cfg.pose = s.pose; if (DC.uid) set(ref(database, `${DC.uid}/chat/bot/pose`), s.pose).catch(() => {}); } cmpNote(s.pose ? ('pose: ' + s.pose) : ('new outfit: ' + (s.outfit || '')), false, 8000); if (CMP.key && (cmpDef(CMP.key) || {}).storage) cmpLoad(CMP.key); }
-                else if (s.state === 'failed') cmpNote('outfit change failed - outfit unchanged', true, 10000);
+                else if (s.state === 'failed') { cmpNote('outfit change failed - outfit unchanged', true, 10000); cmpFitFailLine(s); }
                 else if (s.state === 'unchanged') cmpNote('outfit: ' + (s.note || 'no change'), false, 6000); else cmpNote('');
             }, 4000);
         }
