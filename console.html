@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- console.html is the console's ONE home since 2026-10-11 (the hub no longer holds it; ops\console-page\build_console_page.py is RETIRED) - edit THIS file directly. CRLF file. -->
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="version" content="1.0.520"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta charset="utf-8"><meta name="version" content="1.0.521"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Droplet Console</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%92%AC%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
@@ -8886,7 +8886,21 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe
           // heldT is cleared on every press: an old press's reset must never clear a newer hold (found in test 2026-11-16: a second hold inside 1.2 s lost its flag and the release sent the message)
           sb.addEventListener('pointerdown', () => { held = false; clearTimeout(holdT); clearTimeout(heldT); holdT = setTimeout(() => { held = true; heldT = setTimeout(() => { held = false; }, 1500); openSchedPanel(); }, 600); });
           ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => sb.addEventListener(ev, () => clearTimeout(holdT)));
-          sb.addEventListener('contextmenu', e => e.preventDefault()); }
+          sb.addEventListener('contextmenu', e => e.preventDefault());
+          // 1.0.521 (L 12-17 iPhone: "first press hides the keyboard, then I have to press again to send"): the tap blurred the
+          // textarea, the keyboard closed, the layout jumped and the click was lost. Touch: send on touchend and preventDefault it
+          // (no focus change, no compat click -> no double send). Mouse: mousedown preventDefault keeps the textarea focused; onclick
+          // stays for mouse/keyboard. Long-press (held) still opens the clock panel and never sends; a finger slid off the button does not send.
+          sb.addEventListener('touchend', e => {
+              if (e.cancelable) e.preventDefault();
+              clearTimeout(holdT);
+              if (held) { held = false; clearTimeout(heldT); return; }
+              if (sb.disabled) return;
+              const t = e.changedTouches && e.changedTouches[0], r = sb.getBoundingClientRect();
+              if (t && (t.clientX < r.left - 12 || t.clientX > r.right + 12 || t.clientY < r.top - 12 || t.clientY > r.bottom + 12)) return;
+              sendChat();
+          });
+          sb.addEventListener('mousedown', e => e.preventDefault()); }
         $('#dc-chat-in').addEventListener('keydown', e => {
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); return; }
             // terminal-style history: Up recalls previous sent messages, Down goes forward (2026-11-08)
