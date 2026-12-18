@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="version" content="1.0.74">
+<meta name="version" content="1.0.75">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0c0f13"><title>Loadout</title>
 <style>
@@ -915,7 +915,7 @@ const DEFAULT_DECOR={
   drive:hoodTrees("drive"),hood_city:hoodTrees("hood_city"),   // WORLD AREAS (2026-12-17)
 };
 const ROOMS={
-  yourroom:{name:"Your Room · Upstairs",floor:"wood",doors:[{to:"erikhouse",x:232,y:480,w:48,h:24,entry:[60,454]}]},   // L 12-16: was street; now upstairs in the one house. L 12-17 "put my room in upstairs like it was before": door 0 = stairs down to Erik's floor (its saved spot = the gap in L's bottom wall). homeup/homeoffice/homebath are empty and unlinked for now.
+  yourroom:{name:"Your Room · Upstairs",floor:"wood",doors:[{to:"erikhouse",x:232,y:480,w:48,h:24,entry:[60,454]},{to:"homeup",x:528,y:574,w:48,h:24,entry:[60,256],cut:1}]},   // L 12-16: was street; now upstairs in the one house. L 12-17 "put my room in upstairs like it was before": door 0 = stairs down to Erik's floor (its saved spot = the gap in L's bottom wall); door 1 = hall (office/bath), cut:1 opens L's wall cells 33-35 row 36 in code.
   van:{name:"The Van",floor:"concrete",doors:[{to:"street",x:232,y:480,w:48,h:24,entry:[256,300]}]},
   street:{name:"Erik's",floor:"grass",big:{w:984,h:952},doors:[   // WORLD AREAS (2026-12-17): Erik's area = the home; neighbour doors 0-2 off (only the home opens)
     {to:"westhouse",x:121,y:124,w:26,h:18,entry:[256,430],out:[134,164],off:1},   // L 12-16: was erikhouse; now the west neighbour
@@ -1078,7 +1078,7 @@ function applyXRooms(){
 // walls (grid of solid cells)
 let WALLS={};
 onValue(ref(db,"public/games/loadout/walls"),snap=>{WALLS=snap.val()||{};});
-function isWall(rm,gx,gy){return !!(WALLS[rm]&&WALLS[rm][gx+"_"+gy]);}
+function isWall(rm,gx,gy){if(!(WALLS[rm]&&WALLS[rm][gx+"_"+gy]))return false;const ds=ROOMS[rm]&&ROOMS[rm].doors;if(ds)for(const d of ds)if(d.cut&&gx*CELL>=d.x&&gx*CELL<d.x+d.w&&gy*CELL>=d.y-CELL&&gy*CELL<d.y+d.h)return false;return true;}   // L 12-17: a door with cut:1 opens the saved wall cells under it (no wall data changed)
 function inRoomGrid(gx,gy){if(room==="outside")return false;const gx0=Math.floor(ROOMR.x/CELL),gy0=Math.floor(ROOMR.y/CELL),gx1=Math.floor((ROOMR.x+ROOMR.w-1)/CELL),gy1=Math.floor((ROOMR.y+ROOMR.h-1)/CELL);return gx>=gx0&&gx<=gx1&&gy>=gy0&&gy<=gy1;}
 function setWall(rm,gx,gy,on){WALLS[rm]=WALLS[rm]||{};const key=gx+"_"+gy;
   if(on){WALLS[rm][key]=true;update(ref(db,"public/games/loadout/walls/"+rm),{[key]:true}).catch(()=>{});}
@@ -2394,7 +2394,11 @@ function drawWalls(){const W=worldW(),H=worldH();ctx.fillStyle="#0e1216";ctx.fil
 function px(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(x,y,w,h);}
 /* L 12-17 HOME STAIRS: the one house has 2 floors (erikhouse = Erik, homeup = Luis). Draw the stair doorway on both
    floors (over the wall cells) so you can see where to go; steps run along the door's long side. */
-function drawHomeStairs(){const up=room==="erikhouse"?"yourroom":(room==="yourroom"||room==="homeup")?"erikhouse":null;if(!up)return;   /* L 12-17: stairs land in Your Room */
+function drawHomeStairs(){for(const q of (ROOMS[room]&&ROOMS[room].doors)||[]){if(!q.cut)continue;const h=doorHitRect(q);   /* L 12-17: cut:1 doorway drawn open over the saved wall */
+    px(h.x-2,h.y-2,h.w+4,h.h+4,"#2e2822");px(h.x,h.y,h.w,h.h,"#6e4c2d");px(h.x,h.y,h.w,4,"#a8794a");
+    ctx.font="8px 'Pixelify Sans',monospace";ctx.textAlign="center";ctx.lineWidth=3;ctx.strokeStyle="#3a1c08";ctx.fillStyle="#ffe9b8";
+    const t="▼ "+(q.to==="homeup"?"HALL":(ROOMS[q.to]?ROOMS[q.to].name:q.to).toUpperCase());ctx.strokeText(t,h.x+h.w/2,h.y-6);ctx.fillText(t,h.x+h.w/2,h.y-6);ctx.textAlign="left";}
+  const up=room==="erikhouse"?"yourroom":(room==="yourroom"||room==="homeup")?"erikhouse":null;if(!up)return;   /* L 12-17: stairs land in Your Room */
   const d=(ROOMS[room].doors||[]).find(q=>q.to===up);if(!d)return;const r=doorHitRect(d),vert=r.h>r.w,n=6;
   px(r.x-2,r.y-2,r.w+4,r.h+4,"#2e2822");
   for(let i=0;i<n;i++){const k=room==="erikhouse"?i:n-1-i,c=["#a8794a","#9a6d42","#8c623b","#7d5734","#6e4c2d","#5f4126"][k];
