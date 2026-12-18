@@ -1,0 +1,1365 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="version" content="1.0.1">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>dB Meter</title>
+    <!-- Local-only sound level meter (apps/local house style: shared online.css + ss-theme + #theme-toggle, no Firebase). -->
+    <link rel="stylesheet" href="../assets/css/online.css">
+    <link rel="icon" href="../../favicon.ico">
+    <script>
+        (function () {
+            const t = localStorage.getItem("ss-theme");
+            if (t === "light") document.documentElement.classList.add("light");
+        })();
+    </script>
+    <style>
+        .db-shell {
+            max-width: 680px;
+            margin: 0 auto;
+            padding: 8px 4px 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .db-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 14px;
+            box-shadow: var(--shadow);
+        }
+
+        .db-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin-bottom: 6px;
+        }
+
+        .db-status {
+            font-size: 12px;
+            color: var(--muted);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .db-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--muted);
+            display: inline-block;
+        }
+
+        .db-dot.live { background: var(--ok); }
+        .db-dot.hold { background: var(--warn); }
+        .db-dot.err { background: var(--danger); }
+
+        .db-badge {
+            font-family: ui-monospace, Consolas, monospace;
+            font-size: 11px;
+            padding: 2px 7px;
+            border-radius: 999px;
+            border: 1px solid var(--border);
+            background: var(--surface2);
+            color: var(--muted);
+        }
+
+        .db-badge.clip {
+            border-color: var(--danger);
+            background: var(--danger);
+            color: var(--on-primary);
+            font-weight: 700;
+        }
+
+        .db-readout-wrap {
+            text-align: center;
+            padding: 6px 0 10px;
+        }
+
+        .db-readout {
+            font-family: ui-monospace, Consolas, monospace;
+            font-size: clamp(3.2rem, 15vw, 4.6rem);
+            font-weight: 700;
+            line-height: 1;
+            letter-spacing: -0.02em;
+            color: var(--text);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .db-readout.zone-ok { color: var(--ok); }
+        .db-readout.zone-warn { color: var(--warn); }
+        .db-readout.zone-high { color: var(--danger); }
+
+        .db-unit-row {
+            margin-top: 4px;
+            display: flex;
+            justify-content: center;
+            align-items: baseline;
+            gap: 10px;
+            font-size: 13px;
+            color: var(--muted);
+        }
+
+        .db-unit {
+            font-family: ui-monospace, Consolas, monospace;
+            font-weight: 700;
+            color: var(--text);
+        }
+
+        .db-env {
+            margin-top: 4px;
+            font-size: 13px;
+            color: var(--muted);
+            min-height: 1.3em;
+        }
+
+        .db-meter-wrap {
+            margin: 10px 0 4px;
+        }
+
+        .db-bar-track {
+            position: relative;
+            height: 18px;
+            border-radius: 9px;
+            background: var(--surface2);
+            border: 1px solid var(--border);
+            overflow: hidden;
+        }
+
+        .db-bar-fill {
+            height: 100%;
+            width: 0%;
+            background: var(--ok);
+            border-radius: 8px;
+        }
+
+        .db-bar-fill.zone-warn { background: var(--warn); }
+        .db-bar-fill.zone-high { background: var(--danger); }
+
+        .db-bar-peak {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            width: 3px;
+            background: var(--text);
+            left: 0%;
+            display: none;
+        }
+
+        .db-scale {
+            display: flex;
+            justify-content: space-between;
+            font-family: ui-monospace, Consolas, monospace;
+            font-size: 11px;
+            color: var(--muted);
+            margin-top: 4px;
+        }
+
+        .db-stats {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 8px;
+            margin-top: 12px;
+        }
+
+        .db-stat {
+            background: var(--surface2);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 8px 6px;
+            text-align: center;
+        }
+
+        .db-stat-label {
+            font-size: 11px;
+            color: var(--muted);
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+
+        .db-stat-val {
+            font-family: ui-monospace, Consolas, monospace;
+            font-size: 1.05rem;
+            font-weight: 700;
+            margin-top: 2px;
+            font-variant-numeric: tabular-nums;
+            color: var(--text);
+        }
+
+        .db-actions {
+            display: grid;
+            grid-template-columns: 2fr 1fr 1fr 1fr;
+            gap: 8px;
+            margin-top: 12px;
+        }
+
+        .db-actions button {
+            padding: 11px 8px;
+            border-radius: 8px;
+            font-weight: 600;
+            font-size: 14px;
+            cursor: pointer;
+        }
+
+        .db-shell button:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
+
+        .db-btn-secondary {
+            background: var(--surface2);
+            border: 1px solid var(--border);
+            color: var(--text);
+        }
+
+        .db-btn-secondary:hover {
+            background: var(--hover);
+        }
+
+        .db-btn-active {
+            background: var(--warn);
+            border-color: var(--warn);
+            color: var(--on-primary);
+        }
+
+        .db-btn-stop {
+            background: var(--danger);
+            border-color: var(--danger);
+            color: var(--on-primary);
+        }
+
+        .db-controls {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .db-pill-group {
+            display: inline-flex;
+            background: var(--surface2);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 2px;
+            gap: 2px;
+        }
+
+        .db-pill {
+            background: transparent;
+            border: 1px solid transparent;
+            color: var(--muted);
+            padding: 6px 10px;
+            border-radius: 6px;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .db-pill.on {
+            background: var(--primary);
+            border-color: var(--primary);
+            color: var(--on-primary);
+        }
+
+        .db-canvas-wrap {
+            position: relative;
+            width: 100%;
+            height: 150px;
+            margin-top: 6px;
+        }
+
+        #db-chart {
+            width: 100%;
+            height: 100%;
+            display: block;
+            border-radius: 6px;
+            background: var(--surface2);
+            border: 1px solid var(--border);
+        }
+
+        .db-section-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 6px;
+        }
+
+        .db-section-head h2 {
+            margin: 0;
+            font-size: 0.95rem;
+            color: var(--text);
+        }
+
+        .db-hint {
+            font-size: 12px;
+            color: var(--muted);
+            line-height: 1.45;
+        }
+
+        .db-err {
+            display: none;
+            margin-top: 8px;
+            padding: 8px 10px;
+            border-radius: 8px;
+            border: 1px solid var(--danger);
+            background: var(--surface2);
+            color: var(--danger);
+            font-size: 13px;
+        }
+
+        .db-err.show { display: block; }
+
+        .db-snap-bar {
+            display: flex;
+            gap: 6px;
+            margin-bottom: 8px;
+            flex-wrap: wrap;
+        }
+
+        .db-snap-bar input {
+            flex: 1;
+            min-width: 140px;
+            border-radius: 6px;
+            padding: 7px 9px;
+            font-size: 14px;
+        }
+
+        .db-snap-bar button {
+            padding: 7px 10px;
+            border-radius: 6px;
+            font-size: 13px;
+            cursor: pointer;
+        }
+
+        .db-snap-list {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .db-snap-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 10px;
+            border-radius: 8px;
+            background: var(--surface2);
+            border: 1px solid var(--border);
+            font-size: 13px;
+        }
+
+        .db-snap-main {
+            min-width: 0;
+            flex: 1;
+        }
+
+        .db-snap-title {
+            font-weight: 600;
+            color: var(--text);
+            word-break: break-word;
+        }
+
+        .db-snap-meta {
+            font-family: ui-monospace, Consolas, monospace;
+            font-size: 11.5px;
+            color: var(--muted);
+            margin-top: 2px;
+        }
+
+        .db-snap-del {
+            background: transparent;
+            border: 1px solid var(--border);
+            color: var(--muted);
+            padding: 4px 8px;
+            border-radius: 6px;
+            font-size: 12px;
+            cursor: pointer;
+        }
+
+        .db-snap-del:hover {
+            border-color: var(--danger);
+            color: var(--danger);
+        }
+
+        details.db-details summary {
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 0.95rem;
+            color: var(--text);
+            list-style: none;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        details.db-details summary::-webkit-details-marker { display: none; }
+
+        .db-cal-body {
+            margin-top: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .db-cal-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .db-cal-row input[type=range] {
+            flex: 1;
+            min-width: 140px;
+            padding: 0;
+            border: 0;
+            background: transparent;
+        }
+
+        .db-cal-val {
+            font-family: ui-monospace, Consolas, monospace;
+            font-weight: 700;
+            min-width: 68px;
+            text-align: right;
+        }
+
+        .db-cal-row button {
+            padding: 6px 10px;
+            border-radius: 6px;
+            font-size: 13px;
+            cursor: pointer;
+        }
+
+        @media (max-width: 480px) {
+            .db-stats {
+                grid-template-columns: repeat(2, 1fr);
+            }
+
+            .db-actions {
+                grid-template-columns: 1fr 1fr;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <header style="position:relative;">
+        <div class="logo-box"><a href="../../index.html" title="Home"><img src="../../assets/img/android-chrome-192x192.png" alt="Home"></a></div>
+        <h1>dB Meter</h1>
+        <button id="theme-toggle" title="Toggle theme">☀️</button>
+        <script src="../assets/js/theme-toggle.js"></script>
+    </header>
+
+    <main>
+        <div class="db-shell">
+            <section class="db-card">
+                <div class="db-top">
+                    <div class="db-status">
+                        <span class="db-dot" id="db-dot"></span>
+                        <span id="db-status-text">Ready — tap Start to use mic</span>
+                    </div>
+                    <div class="db-status">
+                        <span class="db-badge" id="db-mic-badge">Idle</span>
+                        <span class="db-badge clip" id="db-clip-badge" hidden>CLIP</span>
+                    </div>
+                </div>
+
+                <div class="db-readout-wrap">
+                    <div class="db-readout" id="db-main">--.-</div>
+                    <div class="db-unit-row">
+                        <span class="db-unit" id="db-unit">dBA</span>
+                        <span id="db-sub">Fast · --.- dBFS</span>
+                    </div>
+                    <div class="db-env" id="db-env">Tap Start to measure ambient sound</div>
+                </div>
+
+                <div class="db-meter-wrap">
+                    <div class="db-bar-track" aria-hidden="true">
+                        <div class="db-bar-fill" id="db-bar-fill"></div>
+                        <div class="db-bar-peak" id="db-bar-peak"></div>
+                    </div>
+                    <div class="db-scale">
+                        <span>30</span>
+                        <span>50</span>
+                        <span>70</span>
+                        <span>85</span>
+                        <span>100</span>
+                        <span>120 dB</span>
+                    </div>
+                </div>
+
+                <div class="db-stats">
+                    <div class="db-stat">
+                        <div class="db-stat-label">Min</div>
+                        <div class="db-stat-val" id="stat-min">--.-</div>
+                    </div>
+                    <div class="db-stat">
+                        <div class="db-stat-label">Avg (Leq)</div>
+                        <div class="db-stat-val" id="stat-avg">--.-</div>
+                    </div>
+                    <div class="db-stat">
+                        <div class="db-stat-label">Peak</div>
+                        <div class="db-stat-val" id="stat-peak">--.-</div>
+                    </div>
+                    <div class="db-stat">
+                        <div class="db-stat-label">Time</div>
+                        <div class="db-stat-val" id="stat-time">00:00</div>
+                    </div>
+                </div>
+
+                <div class="db-actions">
+                    <button type="button" id="btn-toggle">Start</button>
+                    <button type="button" id="btn-hold" class="db-btn-secondary" disabled>Hold</button>
+                    <button type="button" id="btn-reset" class="db-btn-secondary">Reset</button>
+                    <button type="button" id="btn-snap" class="db-btn-secondary" disabled>Snap</button>
+                </div>
+
+                <div class="db-err" id="db-err" role="alert"></div>
+            </section>
+
+            <section class="db-card">
+                <div class="db-controls">
+                    <div class="db-pill-group" role="group" aria-label="Frequency weighting">
+                        <button type="button" class="db-pill on" data-weight="A">dB(A)</button>
+                        <button type="button" class="db-pill" data-weight="C">dB(C)</button>
+                        <button type="button" class="db-pill" data-weight="Z">dB(Z)</button>
+                    </div>
+                    <div class="db-pill-group" role="group" aria-label="Time response">
+                        <button type="button" class="db-pill on" data-resp="fast">Fast 125ms</button>
+                        <button type="button" class="db-pill" data-resp="slow">Slow 1s</button>
+                    </div>
+                </div>
+            </section>
+
+            <section class="db-card">
+                <div class="db-section-head">
+                    <h2>Live Level (30s)</h2>
+                    <span class="db-hint" id="db-alt-weights">dBC --.- · dBZ --.-</span>
+                </div>
+                <div class="db-canvas-wrap">
+                    <canvas id="db-chart"></canvas>
+                </div>
+            </section>
+
+            <section class="db-card">
+                <div class="db-section-head">
+                    <h2>Snapshots (<span id="snap-count">0</span>)</h2>
+                    <div class="db-status">
+                        <button type="button" id="btn-copy-snaps" class="db-snap-del" hidden>Copy</button>
+                        <button type="button" id="btn-csv-snaps" class="db-snap-del" hidden>CSV</button>
+                        <button type="button" id="btn-clear-snaps" class="db-snap-del" hidden>Clear</button>
+                    </div>
+                </div>
+                <div class="db-snap-bar">
+                    <input type="text" id="snap-label" placeholder="Optional label (e.g. Rack room, Zone 2 speaker)" maxlength="80">
+                </div>
+                <div class="db-snap-list" id="snap-list">
+                    <div class="db-hint">No snapshots saved yet. Tap <strong>Snap</strong> while measuring to log a reading locally.</div>
+                </div>
+            </section>
+
+            <section class="db-card">
+                <details class="db-details">
+                    <summary>
+                        <span>Calibration &amp; Mic Info</span>
+                        <span class="db-badge" id="cal-summary">Offset 0.0 dB</span>
+                    </summary>
+                    <div class="db-cal-body">
+                        <div class="db-cal-row">
+                            <button type="button" id="cal-minus" class="db-btn-secondary">-0.5</button>
+                            <input type="range" id="cal-slider" min="-25" max="25" step="0.5" value="0">
+                            <button type="button" id="cal-plus" class="db-btn-secondary">+0.5</button>
+                            <span class="db-cal-val" id="cal-val">0.0 dB</span>
+                            <button type="button" id="cal-zero" class="db-btn-secondary">Zero</button>
+                        </div>
+                        <div class="db-hint" id="mic-info">
+                            Baseline assumes <code>0 dBFS = 100 dB SPL</code>. Phone microphones are not factory-calibrated; compare against a Class 2 SPL meter in a steady sound field and adjust the offset to match. Saved locally in this browser.
+                        </div>
+                    </div>
+                </details>
+            </section>
+        </div>
+    </main>
+
+    <script>
+        (function () {
+            "use strict";
+
+            const BASE_REF_DB = 100.0;
+            const MIN_BAR_DB = 30;
+            const MAX_BAR_DB = 120;
+            const HISTORY_SEC = 30;
+            const STORAGE_CAL_KEY = "ss-dbmeter-cal";
+            const STORAGE_SNAPS_KEY = "ss-dbmeter-snaps";
+
+            const $ = (id) => document.getElementById(id);
+            const dotEl = $("db-dot");
+            const statusTextEl = $("db-status-text");
+            const micBadgeEl = $("db-mic-badge");
+            const clipBadgeEl = $("db-clip-badge");
+            const mainEl = $("db-main");
+            const unitEl = $("db-unit");
+            const subEl = $("db-sub");
+            const envEl = $("db-env");
+            const barFillEl = $("db-bar-fill");
+            const barPeakEl = $("db-bar-peak");
+            const statMinEl = $("stat-min");
+            const statAvgEl = $("stat-avg");
+            const statPeakEl = $("stat-peak");
+            const statTimeEl = $("stat-time");
+            const btnToggle = $("btn-toggle");
+            const btnHold = $("btn-hold");
+            const btnReset = $("btn-reset");
+            const btnSnap = $("btn-snap");
+            const errEl = $("db-err");
+            const altWeightsEl = $("db-alt-weights");
+            const canvas = $("db-chart");
+            const ctx2d = canvas.getContext("2d");
+            const snapLabelEl = $("snap-label");
+            const snapListEl = $("snap-list");
+            const snapCountEl = $("snap-count");
+            const btnCopySnaps = $("btn-copy-snaps");
+            const btnCsvSnaps = $("btn-csv-snaps");
+            const btnClearSnaps = $("btn-clear-snaps");
+            const calSlider = $("cal-slider");
+            const calValEl = $("cal-val");
+            const calSummaryEl = $("cal-summary");
+            const micInfoEl = $("mic-info");
+
+            let audioCtx = null;
+            let mediaStream = null;
+            let rafId = null;
+            let wakeLock = null;
+            let analysers = null;
+            let floatBuf = null;
+            let byteBuf = null;
+
+            let running = false;
+            let held = false;
+            let weighting = "A";
+            let response = "fast";
+            let calOffset = loadCal();
+            let snapshots = loadSnaps();
+
+            // Per-weighting energy state so switching A/C/Z is instant and glitch-free
+            let state = createFreshStats();
+            let lastFrameMs = 0;
+            let lastHistoryMs = 0;
+            let clipUntilMs = 0;
+
+            function createFreshStats() {
+                return {
+                    startedAt: 0,
+                    elapsedMs: 0,
+                    emaP2: { A: null, C: null, Z: null },
+                    curDb: { A: null, C: null, Z: null },
+                    dbfs: null,
+                    minDb: Infinity,
+                    peakDb: -Infinity,
+                    leqSumP2: 0,
+                    leqCount: 0,
+                    history: [] // { t, db }
+                };
+            }
+
+            function loadCal() {
+                const raw = parseFloat(localStorage.getItem(STORAGE_CAL_KEY));
+                return Number.isFinite(raw) ? Math.max(-25, Math.min(25, raw)) : 0;
+            }
+
+            function saveCal(val) {
+                calOffset = Math.max(-25, Math.min(25, Math.round(val * 2) / 2));
+                localStorage.setItem(STORAGE_CAL_KEY, String(calOffset));
+                const sign = calOffset > 0 ? "+" : "";
+                calSlider.value = String(calOffset);
+                calValEl.textContent = sign + calOffset.toFixed(1) + " dB";
+                calSummaryEl.textContent = "Offset " + sign + calOffset.toFixed(1) + " dB";
+            }
+
+            function loadSnaps() {
+                try {
+                    const arr = JSON.parse(localStorage.getItem(STORAGE_SNAPS_KEY) || "[]");
+                    return Array.isArray(arr) ? arr : [];
+                } catch (_) {
+                    return [];
+                }
+            }
+
+            function saveSnaps() {
+                try {
+                    localStorage.setItem(STORAGE_SNAPS_KEY, JSON.stringify(snapshots));
+                } catch (_) { /* ignore quota */ }
+            }
+
+            // IEC 61672-1 1st-order bilinear sections with frequency pre-warping
+            function hp1(fc, fs) {
+                const safeFc = Math.min(fc, fs * 0.45);
+                const k = Math.tan(Math.PI * safeFc / fs);
+                const b0 = 1 / (1 + k);
+                return { b: [b0, -b0], a: [1, (k - 1) / (k + 1)] };
+            }
+
+            function lp1(fc, fs) {
+                const safeFc = Math.min(fc, fs * 0.45);
+                const k = Math.tan(Math.PI * safeFc / fs);
+                const b0 = k / (1 + k);
+                return { b: [b0, b0], a: [1, (k - 1) / (k + 1)] };
+            }
+
+            function sectionMagAt(sec, freq, fs) {
+                const w = 2 * Math.PI * freq / fs;
+                const cw = Math.cos(w);
+                const sw = Math.sin(w);
+                const br = sec.b[0] + sec.b[1] * cw;
+                const bi = -sec.b[1] * sw;
+                const ar = sec.a[0] + sec.a[1] * cw;
+                const ai = -sec.a[1] * sw;
+                return Math.hypot(br, bi) / Math.hypot(ar, ai);
+            }
+
+            function buildWeightingBranch(ctx, source, type) {
+                const analyser = ctx.createAnalyser();
+                analyser.fftSize = 2048;
+                analyser.smoothingTimeConstant = 0;
+
+                if (type === "Z" || typeof ctx.createIIRFilter !== "function") {
+                    source.connect(analyser);
+                    return analyser;
+                }
+
+                const fs = ctx.sampleRate;
+                const f1 = 20.598997;
+                const f2 = 107.65265;
+                const f3 = 737.86223;
+                const f4 = 12194.217;
+
+                const secs = type === "A"
+                    ? [hp1(f1, fs), hp1(f1, fs), hp1(f2, fs), hp1(f3, fs), lp1(f4, fs), lp1(f4, fs)]
+                    : [hp1(f1, fs), hp1(f1, fs), lp1(f4, fs), lp1(f4, fs)];
+
+                let mag1k = 1;
+                for (const s of secs) mag1k *= sectionMagAt(s, 1000, fs);
+
+                let prev = source;
+                for (const s of secs) {
+                    const node = ctx.createIIRFilter(s.b, s.a);
+                    prev.connect(node);
+                    prev = node;
+                }
+                const norm = ctx.createGain();
+                norm.gain.value = mag1k > 0 ? 1 / mag1k : 1;
+                prev.connect(norm);
+                norm.connect(analyser);
+                return analyser;
+            }
+
+            function measureEnergy(analyser) {
+                let sumSq = 0;
+                let maxAbs = 0;
+                if (typeof analyser.getFloatTimeDomainData === "function") {
+                    analyser.getFloatTimeDomainData(floatBuf);
+                    for (let i = 0; i < floatBuf.length; i++) {
+                        const v = floatBuf[i];
+                        const a = v < 0 ? -v : v;
+                        if (a > maxAbs) maxAbs = a;
+                        sumSq += v * v;
+                    }
+                    return { p2: sumSq / floatBuf.length, maxAbs };
+                }
+                analyser.getByteTimeDomainData(byteBuf);
+                for (let i = 0; i < byteBuf.length; i++) {
+                    const v = (byteBuf[i] - 128) / 128;
+                    const a = v < 0 ? -v : v;
+                    if (a > maxAbs) maxAbs = a;
+                    sumSq += v * v;
+                }
+                return { p2: sumSq / byteBuf.length, maxAbs };
+            }
+
+            function p2ToSpl(p2) {
+                const dbfs = 10 * Math.log10(Math.max(p2, 1e-12));
+                return Math.max(0, dbfs + BASE_REF_DB + calOffset);
+            }
+
+            function zoneClass(db) {
+                if (db >= 85) return "zone-high";
+                if (db >= 70) return "zone-warn";
+                return "zone-ok";
+            }
+
+            function envDescriptor(db) {
+                if (!Number.isFinite(db)) return "Waiting for signal";
+                if (db < 35) return "Very quiet room / studio";
+                if (db < 50) return "Quiet home / library";
+                if (db < 65) return "Normal conversation / office";
+                if (db < 75) return "Busy room / vacuum / traffic";
+                if (db < 85) return "Loud — prolonged exposure fatigues hearing";
+                if (db < 100) return "Very loud — hearing protection recommended";
+                return "Extreme level — hearing protection required";
+            }
+
+            function fmtDb(v) {
+                return Number.isFinite(v) ? v.toFixed(1) : "--.-";
+            }
+
+            function fmtDuration(ms) {
+                const sec = Math.max(0, Math.floor(ms / 1000));
+                const m = Math.floor(sec / 60);
+                const s = sec % 60;
+                return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+            }
+
+            function showErr(msg) {
+                if (!msg) {
+                    errEl.textContent = "";
+                    errEl.classList.remove("show");
+                    return;
+                }
+                errEl.textContent = msg;
+                errEl.classList.add("show");
+            }
+
+            function setDot(mode, text) {
+                dotEl.className = "db-dot" + (mode ? " " + mode : "");
+                statusTextEl.textContent = text;
+            }
+
+            async function requestWakeLock() {
+                if (!("wakeLock" in navigator) || !running) return;
+                try {
+                    wakeLock = await navigator.wakeLock.request("screen");
+                } catch (_) { /* unsupported or blocked */ }
+            }
+
+            function releaseWakeLock() {
+                if (!wakeLock) return;
+                try { wakeLock.release(); } catch (_) { /* ignore */ }
+                wakeLock = null;
+            }
+
+            async function startMic() {
+                showErr("");
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    showErr("Microphone API unavailable. Open this page over HTTPS (not file://) in Safari or Chrome.");
+                    setDot("err", "Mic unavailable");
+                    return;
+                }
+
+                btnToggle.disabled = true;
+                setDot("", "Requesting microphone...");
+
+                let usedFallback = false;
+                try {
+                    try {
+                        mediaStream = await navigator.mediaDevices.getUserMedia({
+                            audio: {
+                                echoCancellation: false,
+                                noiseSuppression: false,
+                                autoGainControl: false,
+                                channelCount: 1
+                            },
+                            video: false
+                        });
+                    } catch (_) {
+                        usedFallback = true;
+                        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+                    }
+
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    audioCtx = new AudioCtx();
+                    if (audioCtx.state === "suspended") await audioCtx.resume();
+
+                    const source = audioCtx.createMediaStreamSource(mediaStream);
+                    analysers = {
+                        A: buildWeightingBranch(audioCtx, source, "A"),
+                        C: buildWeightingBranch(audioCtx, source, "C"),
+                        Z: buildWeightingBranch(audioCtx, source, "Z")
+                    };
+                    floatBuf = new Float32Array(analysers.A.fftSize);
+                    byteBuf = new Uint8Array(analysers.A.fftSize);
+
+                    const track = mediaStream.getAudioTracks()[0];
+                    const s = track && track.getSettings ? track.getSettings() : {};
+                    const khz = (audioCtx.sampleRate / 1000).toFixed(1).replace(/\.0$/, "") + " kHz";
+                    const agcNote = s.autoGainControl === true ? "AGC ON" : "Raw";
+                    micBadgeEl.textContent = khz + " · " + agcNote;
+                    if (usedFallback || s.autoGainControl === true) {
+                        micInfoEl.innerHTML = "Browser reported <code>autoGainControl: " + String(s.autoGainControl) + "</code>, <code>noiseSuppression: " + String(s.noiseSuppression) + "</code> at <code>" + khz + "</code>. Dynamic range may be compressed by the browser. Baseline assumes <code>0 dBFS = 100 dB SPL</code>.";
+                    } else {
+                        micInfoEl.innerHTML = "Active input: <code>" + khz + "</code> (AGC/NS/EC requested off). Baseline assumes <code>0 dBFS = 100 dB SPL</code>. Compare against a Class 2 SPL meter and adjust the offset above to match.";
+                    }
+
+                    state = createFreshStats();
+                    state.startedAt = performance.now();
+                    lastFrameMs = state.startedAt;
+                    lastHistoryMs = 0;
+                    running = true;
+                    held = false;
+
+                    btnToggle.textContent = "Stop";
+                    btnToggle.className = "db-btn-stop";
+                    btnHold.disabled = false;
+                    btnHold.className = "db-btn-secondary";
+                    btnHold.textContent = "Hold";
+                    btnSnap.disabled = false;
+                    setDot("live", "Measuring live");
+                    requestWakeLock();
+
+                    rafId = requestAnimationFrame(tick);
+                } catch (err) {
+                    stopMic();
+                    const msg = err && err.name === "NotAllowedError"
+                        ? "Microphone permission was denied. Allow mic access in browser settings and tap Start."
+                        : "Could not start microphone: " + (err && err.message ? err.message : String(err));
+                    showErr(msg);
+                    setDot("err", "Mic error");
+                } finally {
+                    btnToggle.disabled = false;
+                }
+            }
+
+            function stopMic() {
+                running = false;
+                held = false;
+                if (rafId !== null) {
+                    cancelAnimationFrame(rafId);
+                    rafId = null;
+                }
+                if (mediaStream) {
+                    mediaStream.getTracks().forEach((t) => {
+                        try { t.stop(); } catch (_) { /* ignore */ }
+                    });
+                    mediaStream = null;
+                }
+                if (audioCtx) {
+                    try { audioCtx.close(); } catch (_) { /* ignore */ }
+                    audioCtx = null;
+                }
+                analysers = null;
+                releaseWakeLock();
+
+                btnToggle.textContent = "Start";
+                btnToggle.className = "";
+                btnHold.disabled = true;
+                btnHold.className = "db-btn-secondary";
+                btnHold.textContent = "Hold";
+                btnSnap.disabled = true;
+                clipBadgeEl.hidden = true;
+                micBadgeEl.textContent = "Idle";
+                setDot("", "Stopped");
+            }
+
+            function resetStats() {
+                const now = performance.now();
+                state.startedAt = now;
+                state.elapsedMs = 0;
+                state.minDb = Infinity;
+                state.peakDb = -Infinity;
+                state.leqSumP2 = 0;
+                state.leqCount = 0;
+                state.history = [];
+                barPeakEl.style.display = "none";
+                if (!running) {
+                    state.emaP2 = { A: null, C: null, Z: null };
+                    state.curDb = { A: null, C: null, Z: null };
+                    state.dbfs = null;
+                    mainEl.textContent = "--.-";
+                    mainEl.className = "db-readout";
+                    subEl.textContent = (response === "fast" ? "Fast" : "Slow") + " · --.- dBFS";
+                    envEl.textContent = "Tap Start to measure ambient sound";
+                    barFillEl.style.width = "0%";
+                    barFillEl.className = "db-bar-fill";
+                    altWeightsEl.textContent = formatAltWeights();
+                }
+                statMinEl.textContent = "--.-";
+                statAvgEl.textContent = "--.-";
+                statPeakEl.textContent = "--.-";
+                statTimeEl.textContent = "00:00";
+                drawChart();
+            }
+
+            function formatAltWeights() {
+                const others = ["A", "C", "Z"].filter((w) => w !== weighting);
+                return others.map((w) => "dB" + w + " " + fmtDb(state.curDb[w])).join(" · ");
+            }
+
+            function tick(now) {
+                if (!running || !analysers) return;
+                rafId = requestAnimationFrame(tick);
+
+                const dt = Math.max(0.001, Math.min(0.25, (now - lastFrameMs) / 1000));
+                lastFrameMs = now;
+
+                if (held) return;
+
+                const tau = response === "fast" ? 0.125 : 1.0;
+                const alpha = 1 - Math.exp(-dt / tau);
+
+                let peakAbs = 0;
+                const keys = ["A", "C", "Z"];
+                for (const k of keys) {
+                    const m = measureEnergy(analysers[k]);
+                    if (k === "Z") {
+                        peakAbs = m.maxAbs;
+                        state.dbfs = 10 * Math.log10(Math.max(m.p2, 1e-12));
+                    }
+                    state.emaP2[k] = state.emaP2[k] === null
+                        ? m.p2
+                        : state.emaP2[k] + alpha * (m.p2 - state.emaP2[k]);
+                    state.curDb[k] = p2ToSpl(state.emaP2[k]);
+                }
+
+                if (peakAbs >= 0.99) clipUntilMs = now + 900;
+                clipBadgeEl.hidden = now > clipUntilMs;
+
+                const activeP2 = state.emaP2[weighting];
+                const cur = state.curDb[weighting];
+                if (cur < state.minDb) state.minDb = cur;
+                if (cur > state.peakDb) state.peakDb = cur;
+                state.leqSumP2 += activeP2;
+                state.leqCount += 1;
+                state.elapsedMs = now - state.startedAt;
+
+                if (now - lastHistoryMs >= 100) {
+                    lastHistoryMs = now;
+                    state.history.push({ t: now, db: cur });
+                    const cutoff = now - HISTORY_SEC * 1000;
+                    while (state.history.length > 0 && state.history[0].t < cutoff) {
+                        state.history.shift();
+                    }
+                    drawChart();
+                }
+
+                renderReadout(cur);
+            }
+
+            function renderReadout(cur) {
+                const zc = zoneClass(cur);
+                mainEl.textContent = fmtDb(cur);
+                mainEl.className = "db-readout " + zc;
+                unitEl.textContent = "dB" + weighting;
+                const respLabel = response === "fast" ? "Fast" : "Slow";
+                const dbfsStr = Number.isFinite(state.dbfs) ? state.dbfs.toFixed(1) : "--.-";
+                subEl.textContent = respLabel + " · " + dbfsStr + " dBFS";
+                envEl.textContent = envDescriptor(cur);
+                altWeightsEl.textContent = formatAltWeights();
+
+                const pct = Math.max(0, Math.min(100, ((cur - MIN_BAR_DB) / (MAX_BAR_DB - MIN_BAR_DB)) * 100));
+                barFillEl.style.width = pct.toFixed(1) + "%";
+                barFillEl.className = "db-bar-fill " + zc;
+
+                if (Number.isFinite(state.peakDb)) {
+                    const pPct = Math.max(0, Math.min(100, ((state.peakDb - MIN_BAR_DB) / (MAX_BAR_DB - MIN_BAR_DB)) * 100));
+                    barPeakEl.style.left = "calc(" + pPct.toFixed(1) + "% - 1.5px)";
+                    barPeakEl.style.display = "block";
+                }
+
+                const leq = state.leqCount > 0 ? p2ToSpl(state.leqSumP2 / state.leqCount) : NaN;
+                statMinEl.textContent = fmtDb(state.minDb);
+                statAvgEl.textContent = fmtDb(leq);
+                statPeakEl.textContent = fmtDb(state.peakDb);
+                statTimeEl.textContent = fmtDuration(state.elapsedMs);
+            }
+
+            function cssVar(name) {
+                return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+            }
+
+            function drawChart() {
+                const rect = canvas.getBoundingClientRect();
+                if (!rect.width || !rect.height) return;
+                const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                const w = Math.round(rect.width * dpr);
+                const h = Math.round(rect.height * dpr);
+                if (canvas.width !== w || canvas.height !== h) {
+                    canvas.width = w;
+                    canvas.height = h;
+                }
+
+                const bg = cssVar("--surface2");
+                const border = cssVar("--border");
+                const muted = cssVar("--muted");
+                const lineCol = cssVar("--accent") || cssVar("--primary");
+                const warnCol = cssVar("--warn");
+                const dangerCol = cssVar("--danger");
+
+                ctx2d.save();
+                ctx2d.scale(dpr, dpr);
+                const cw = rect.width;
+                const ch = rect.height;
+
+                ctx2d.fillStyle = bg;
+                ctx2d.fillRect(0, 0, cw, ch);
+
+                const padL = 32;
+                const padR = 8;
+                const padT = 10;
+                const padB = 18;
+                const plotW = Math.max(10, cw - padL - padR);
+                const plotH = Math.max(10, ch - padT - padB);
+
+                const yFor = (db) => {
+                    const clamped = Math.max(MIN_BAR_DB, Math.min(MAX_BAR_DB, db));
+                    return padT + plotH * (1 - (clamped - MIN_BAR_DB) / (MAX_BAR_DB - MIN_BAR_DB));
+                };
+
+                ctx2d.font = "11px ui-monospace, Consolas, monospace";
+                ctx2d.textAlign = "right";
+                ctx2d.textBaseline = "middle";
+                const gridLevels = [40, 60, 85, 100];
+                for (const lvl of gridLevels) {
+                    const y = Math.round(yFor(lvl)) + 0.5;
+                    ctx2d.strokeStyle = lvl === 85 ? dangerCol : border;
+                    ctx2d.lineWidth = lvl === 85 ? 1 : 1;
+                    ctx2d.setLineDash(lvl === 85 ? [4, 4] : []);
+                    ctx2d.beginPath();
+                    ctx2d.moveTo(padL, y);
+                    ctx2d.lineTo(cw - padR, y);
+                    ctx2d.stroke();
+
+                    ctx2d.fillStyle = lvl === 85 ? dangerCol : muted;
+                    ctx2d.fillText(String(lvl), padL - 5, y);
+                }
+                ctx2d.setLineDash([]);
+
+                const hist = state.history;
+                if (hist.length >= 2) {
+                    const nowT = hist[hist.length - 1].t;
+                    const minT = nowT - HISTORY_SEC * 1000;
+
+                    ctx2d.strokeStyle = lineCol;
+                    ctx2d.lineWidth = 2;
+                    ctx2d.lineJoin = "round";
+                    ctx2d.beginPath();
+                    for (let i = 0; i < hist.length; i++) {
+                        const x = padL + ((hist[i].t - minT) / (HISTORY_SEC * 1000)) * plotW;
+                        const y = yFor(hist[i].db);
+                        if (i === 0) ctx2d.moveTo(x, y);
+                        else ctx2d.lineTo(x, y);
+                    }
+                    ctx2d.stroke();
+
+                    // Highlight last point
+                    const last = hist[hist.length - 1];
+                    const lx = padL + plotW;
+                    const ly = yFor(last.db);
+                    ctx2d.fillStyle = last.db >= 85 ? dangerCol : (last.db >= 70 ? warnCol : lineCol);
+                    ctx2d.beginPath();
+                    ctx2d.arc(lx, ly, 3.5, 0, Math.PI * 2);
+                    ctx2d.fill();
+                }
+
+                ctx2d.fillStyle = muted;
+                ctx2d.textAlign = "left";
+                ctx2d.textBaseline = "bottom";
+                ctx2d.fillText("-30s", padL, ch - 2);
+                ctx2d.textAlign = "right";
+                ctx2d.fillText("now", cw - padR, ch - 2);
+
+                ctx2d.restore();
+            }
+
+            function renderSnaps() {
+                snapCountEl.textContent = String(snapshots.length);
+                const has = snapshots.length > 0;
+                btnCopySnaps.hidden = !has;
+                btnCsvSnaps.hidden = !has;
+                btnClearSnaps.hidden = !has;
+
+                if (!has) {
+                    snapListEl.innerHTML = '<div class="db-hint">No snapshots saved yet. Tap <strong>Snap</strong> while measuring to log a reading locally.</div>';
+                    return;
+                }
+
+                snapListEl.innerHTML = "";
+                for (let i = 0; i < snapshots.length; i++) {
+                    const s = snapshots[i];
+                    const row = document.createElement("div");
+                    row.className = "db-snap-item";
+
+                    const main = document.createElement("div");
+                    main.className = "db-snap-main";
+
+                    const title = document.createElement("div");
+                    title.className = "db-snap-title";
+                    title.textContent = (s.label || "Reading") + " — " + s.spl.toFixed(1) + " dB" + s.weighting;
+
+                    const meta = document.createElement("div");
+                    meta.className = "db-snap-meta";
+                    meta.textContent = s.ts + " · " + s.response + " · Min " + s.min.toFixed(1) + " · Leq " + s.leq.toFixed(1) + " · Peak " + s.peak.toFixed(1);
+
+                    main.appendChild(title);
+                    main.appendChild(meta);
+
+                    const del = document.createElement("button");
+                    del.type = "button";
+                    del.className = "db-snap-del";
+                    del.textContent = "Del";
+                    del.addEventListener("click", () => {
+                        snapshots.splice(i, 1);
+                        saveSnaps();
+                        renderSnaps();
+                    });
+
+                    row.appendChild(main);
+                    row.appendChild(del);
+                    snapListEl.appendChild(row);
+                }
+            }
+
+            function takeSnapshot() {
+                const cur = state.curDb[weighting];
+                if (!Number.isFinite(cur)) return;
+                const leq = state.leqCount > 0 ? p2ToSpl(state.leqSumP2 / state.leqCount) : cur;
+                const now = new Date();
+                const ts = now.toLocaleString([], {
+                    month: "2-digit",
+                    day: "2-digit",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    second: "2-digit"
+                });
+                snapshots.unshift({
+                    ts,
+                    label: snapLabelEl.value.trim(),
+                    spl: cur,
+                    min: Number.isFinite(state.minDb) ? state.minDb : cur,
+                    leq,
+                    peak: Number.isFinite(state.peakDb) ? state.peakDb : cur,
+                    weighting,
+                    response: response === "fast" ? "Fast" : "Slow",
+                    cal: calOffset
+                });
+                if (snapshots.length > 100) snapshots.length = 100;
+                snapLabelEl.value = "";
+                saveSnaps();
+                renderSnaps();
+            }
+
+            function csvCell(v) {
+                const s = String(v == null ? "" : v);
+                return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+            }
+
+            // Events
+            btnToggle.addEventListener("click", () => {
+                if (running) stopMic();
+                else startMic();
+            });
+
+            btnHold.addEventListener("click", () => {
+                if (!running) return;
+                held = !held;
+                btnHold.textContent = held ? "Resume" : "Hold";
+                btnHold.className = held ? "db-btn-active" : "db-btn-secondary";
+                setDot(held ? "hold" : "live", held ? "Held (display frozen)" : "Measuring live");
+            });
+
+            btnReset.addEventListener("click", resetStats);
+            btnSnap.addEventListener("click", takeSnapshot);
+
+            document.querySelectorAll("[data-weight]").forEach((btn) => {
+                btn.addEventListener("click", () => {
+                    const next = btn.getAttribute("data-weight");
+                    if (next === weighting) return;
+                    weighting = next;
+                    document.querySelectorAll("[data-weight]").forEach((b) => b.classList.toggle("on", b === btn));
+                    unitEl.textContent = "dB" + weighting;
+                    // Reset session min/peak/Leq/chart so mixed weightings aren't averaged together
+                    state.minDb = Infinity;
+                    state.peakDb = -Infinity;
+                    state.leqSumP2 = 0;
+                    state.leqCount = 0;
+                    state.history = [];
+                    barPeakEl.style.display = "none";
+                    if (running && Number.isFinite(state.curDb[weighting])) {
+                        renderReadout(state.curDb[weighting]);
+                    } else {
+                        altWeightsEl.textContent = formatAltWeights();
+                    }
+                    drawChart();
+                });
+            });
+
+            document.querySelectorAll("[data-resp]").forEach((btn) => {
+                btn.addEventListener("click", () => {
+                    const next = btn.getAttribute("data-resp");
+                    if (next === response) return;
+                    response = next;
+                    document.querySelectorAll("[data-resp]").forEach((b) => b.classList.toggle("on", b === btn));
+                    if (!running) {
+                        subEl.textContent = (response === "fast" ? "Fast" : "Slow") + " · --.- dBFS";
+                    }
+                });
+            });
+
+            calSlider.addEventListener("input", () => saveCal(parseFloat(calSlider.value)));
+            $("cal-minus").addEventListener("click", () => saveCal(calOffset - 0.5));
+            $("cal-plus").addEventListener("click", () => saveCal(calOffset + 0.5));
+            $("cal-zero").addEventListener("click", () => saveCal(0));
+
+            btnCopySnaps.addEventListener("click", async () => {
+                const text = snapshots.map((s) =>
+                    `${s.ts} | ${s.label || "Reading"} | ${s.spl.toFixed(1)} dB${s.weighting} (${s.response}) | Min ${s.min.toFixed(1)} / Leq ${s.leq.toFixed(1)} / Peak ${s.peak.toFixed(1)}`
+                ).join("\n");
+                try {
+                    await navigator.clipboard.writeText(text);
+                    btnCopySnaps.textContent = "Copied";
+                    setTimeout(() => { btnCopySnaps.textContent = "Copy"; }, 1200);
+                } catch (_) {
+                    showErr("Could not access clipboard. Use CSV export instead.");
+                }
+            });
+
+            btnCsvSnaps.addEventListener("click", () => {
+                const header = "Timestamp,Label,SPL,Weighting,Response,Min,Leq,Peak,CalOffset\n";
+                const rows = snapshots.map((s) => [
+                    s.ts, s.label, s.spl.toFixed(1), "dB" + s.weighting, s.response,
+                    s.min.toFixed(1), s.leq.toFixed(1), s.peak.toFixed(1), s.cal.toFixed(1)
+                ].map(csvCell).join(",")).join("\n");
+                const blob = new Blob([header + rows + "\n"], { type: "text/csv;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = "db_meter_snapshots.csv";
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            });
+
+            btnClearSnaps.addEventListener("click", () => {
+                snapshots = [];
+                saveSnaps();
+                renderSnaps();
+            });
+
+            // Redraw chart on resize or theme switch
+            window.addEventListener("resize", drawChart);
+            document.addEventListener("visibilitychange", () => {
+                if (document.visibilityState === "visible" && running) requestWakeLock();
+            });
+            window.addEventListener("pagehide", stopMic);
+
+            const themeBtn = $("theme-toggle");
+            if (themeBtn) themeBtn.addEventListener("click", () => setTimeout(drawChart, 0));
+
+            saveCal(calOffset);
+            renderSnaps();
+            drawChart();
+        })();
+    </script>
+</body>
+
+</html>
