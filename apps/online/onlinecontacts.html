@@ -4,7 +4,7 @@
 <head>
   <title>Contact Information Management</title>
   <meta charset="UTF-8" />
-  <meta name="version" content="1.0.3">
+  <meta name="version" content="1.0.4">
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="stylesheet" href="../assets/css/online.css" />
   <script>(function () { var t = localStorage.getItem("ss-theme"); if (t === "light") document.documentElement.classList.add("light"); }());</script>
@@ -936,9 +936,9 @@
     document.getElementById("save-contact-button").addEventListener("click", async () => {
       if (!selectedName) return;
       if (!canWrite()) return;
-      const phone = contactPhoneInput.value;
-      const email = contactEmailInput.value;
-      const address = contactAddressInput.value;
+      const phone = contactPhoneInput.value.trim();
+      const email = contactEmailInput.value.trim();
+      const address = contactAddressInput.value.trim();
       const targetName = selectedName;
       const tasksRef = ref(database, `${DATABASE_BASE_PATH}/tasks`);
       const snapshot = await get(tasksRef);
@@ -946,9 +946,26 @@
       const tasks = snapshot.val();
       const updates = {};
       for (const taskId in tasks) {
-        if (tasks[taskId].customerName === targetName) {
-          updates[`${taskId}/customerPhone`] = phone;
-          updates[`${taskId}/customerEmail`] = email;
+        const t = tasks[taskId];
+        if (t && t.customerName === targetName) {
+          const list = taskContactList(t);
+          let idx = list.findIndex((x) => /site|store|main/i.test(x.role));
+          const pd = digits(phone), el = email.toLowerCase();
+          if (idx < 0 && (pd || el)) {
+            idx = list.findIndex((x) => (pd && digits(x.phone) === pd) || (el && x.email.toLowerCase() === el));
+          }
+          if (phone || email) {
+            if (idx >= 0) {
+              list[idx] = { ...list[idx], phone, email };
+            } else {
+              list.unshift({ name: targetName, role: "Site", phone, email });
+            }
+          } else if (idx >= 0 && (!list[idx].name || normName(list[idx].name) === normName(targetName))) {
+            list.splice(idx, 1);
+          }
+          updates[`${taskId}/contacts`] = list.length ? list : null;
+          updates[`${taskId}/customerPhone`] = null;
+          updates[`${taskId}/customerEmail`] = null;
           updates[`${taskId}/customerAddress`] = address;
         }
       }
@@ -982,14 +999,16 @@
       const contactName = newContactNameInput.value.trim();
       if (!contactName) return;
       if (!canWrite()) return;
+      const phone = newContactPhoneInput.value.trim();
+      const email = newContactEmailInput.value.trim();
       const tasksRef = ref(database, `${DATABASE_BASE_PATH}/tasks`);
       const newContactRef = push(tasksRef);
-      set(newContactRef, {
+      const rec = {
         customerName: contactName,
-        customerPhone: newContactPhoneInput.value,
-        customerEmail: newContactEmailInput.value,
-        customerAddress: newContactAddressInput.value,
-      }).then(() => {
+        customerAddress: newContactAddressInput.value.trim(),
+      };
+      if (phone || email) rec.contacts = [{ name: contactName, role: "Site", phone, email }];
+      set(newContactRef, rec).then(() => {
         addModal.classList.remove("open");
         fetchContacts();
       }).catch((error) => {

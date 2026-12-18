@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="version" content="1.0.26">
+  <meta name="version" content="1.0.27">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
   <title>Jobs</title>
   <link rel="stylesheet" href="../assets/css/online.css" />
@@ -13,7 +13,7 @@
       font-size: 12px;
       color: var(--muted);
     }
-    /* 2026-12-09 task contacts: single always-visible Contacts section replaces standalone Phone/Email fields; customerPhone/customerEmail stay synced for invoice/schedule/contacts/analytics. */
+    /* 2026-12-17 task contacts: single Contacts section + Contacts column on tasks; contacts[] is the single source of truth (no customerPhone/customerEmail writes). */
     .contacts-block { margin: 6px 0 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
     #sec-task-select > .contacts-block { grid-column: 1 / -1; }   /* full row of the task-select grid */
     .contacts-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -27,7 +27,6 @@
     .contact-row .ct-del.armed { background: var(--danger); border-color: var(--danger); color: var(--on-primary); }
     .contacts-cell { max-width: 260px; white-space: normal; font-size: 12px; line-height: 1.35; }
     .contacts-cell > div + div { margin-top: 3px; padding-top: 3px; border-top: 1px solid var(--border); }
-    td.phone-column.contacts-cell > a, td.email-column.contacts-cell > a { display: block; white-space: nowrap; }   /* one phone / email per line */
     .contact-form { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
     .contact-form input { margin: 0; width: 100%; box-sizing: border-box; }
     .contact-form[hidden] { display: none; }
@@ -130,8 +129,6 @@
       <label><input type="checkbox" class="toggle-column" value="project-column" checked /> Project</label>
       <label><input type="checkbox" class="toggle-column" value="address-column" /> Address</label>
       <label><input type="checkbox" class="toggle-column" value="contacts-column" /> Contacts</label>
-      <label><input type="checkbox" class="toggle-column" value="phone-column" /> Phone</label>
-      <label><input type="checkbox" class="toggle-column" value="email-column" /> Email</label>
       <label><input type="checkbox" class="toggle-column" value="sensorcount-column" /> Devices</label>
       <label><input type="checkbox" class="toggle-column" value="odometer-column" /> Mileage</label>
       <label><input type="checkbox" class="toggle-column" value="location-column" /> Location</label>
@@ -149,8 +146,6 @@
               <th class="project-column">Project</th>
               <th class="address-column">Address</th>
               <th class="contacts-column">Contacts</th>
-              <th class="phone-column">Phone</th>
-              <th class="email-column">Email</th>
               <th class="sensorcount-column">Devices</th>
               <th class="start-odometer-column odometer-column">Start Odo</th>
               <th class="end-odometer-column odometer-column">End Odo</th>
@@ -747,14 +742,11 @@
       if (!authReady) return; // don't create tasks under "public" before auth resolves
       const handle = (location) => {
         const initContacts = pendingContacts.map(c => ({ ...c }));
-        const legacy = primaryLegacyFields(initContacts);
         currentTask = {
           id: Date.now().toString(),
           customerName: taskNameInput.value.trim(),
           project: projectInput.value.trim(),
           customerAddress: customerAddressInput.value.trim(),
-          customerPhone: legacy.phone,
-          customerEmail: legacy.email,
           ...(initContacts.length ? { contacts: initContacts } : {}),
           notes: taskNotesTextarea.value.trim(),
           startOdometer: startOdometerInput.value.trim(),
@@ -962,8 +954,7 @@
       closeContactForm(); renderContacts(t); refreshJobSte();
     }
 
-    // -- Task contacts: contacts[] = {name, role, phone, email}. Primary contact syncs to customerPhone/customerEmail
-    // (onlineinvoice/contacts/schedule/analytics read them). Legacy customerPhone/customerEmail also display here.
+    // -- Task contacts: contacts[] = {name, role, phone, email}. Legacy customerPhone/customerEmail still read as fallback.
     function taskContacts(t) {
       const c = t && t.contacts;
       const arr = Array.isArray(c) ? c : (c && typeof c === "object" ? Object.values(c) : []);
@@ -983,14 +974,6 @@
       const missP = lp && !hasP ? lp : "", missE = le && !hasE ? le : "";
       if (missP || missE) list.push({ name: t.customerName || "Site", role: "Site", phone: missP, email: missE, _legacy: true });
       return list;
-    }
-    function primaryLegacyFields(list) {
-      const clean = (list || []).filter(c => c.phone || c.email);
-      const pri = clean.find(c => /site|store|main/i.test(c.role)) || clean[0] || {};
-      return {
-        phone: pri.phone || (clean.find(c => c.phone) || {}).phone || "",
-        email: pri.email || (clean.find(c => c.email) || {}).email || "",
-      };
     }
     function telHref(p) { const s = String(p || "").trim(); return "tel:" + (s.startsWith("+") ? "+" : "") + s.replace(/\D/g, ""); }
     function normContactName(n) { return String(n || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); }
@@ -1028,7 +1011,7 @@
           closeContactForm();
           if (!currentTask) { pendingContacts.splice(idx, 1); renderContacts(null); return; }
           if (c._legacy) {
-            currentTask.customerPhone = ""; currentTask.customerEmail = "";
+            currentTask.customerPhone = null; currentTask.customerEmail = null;
             saveTask(currentTask); renderContacts(currentTask); updateTaskInTable(currentTask);
             return;
           }
@@ -1042,9 +1025,8 @@
       if (!currentTask) { pendingContacts = list.map(({ _legacy, ...c }) => c); renderContacts(null); return; }
       const clean = list.map(({ _legacy, ...c }) => c);
       currentTask.contacts = clean.length ? clean : null;   // null (not delete) so saveTask's changed-key diff sends the removal
-      const legacy = primaryLegacyFields(clean);
-      currentTask.customerPhone = legacy.phone;
-      currentTask.customerEmail = legacy.email;
+      if ("customerPhone" in currentTask) currentTask.customerPhone = null;
+      if ("customerEmail" in currentTask) currentTask.customerEmail = null;
       saveTask(currentTask);
       renderContacts(currentTask);
       updateTaskInTable(currentTask);
@@ -1135,24 +1117,6 @@
           if (idx) contactsC.appendChild(document.createTextNode("\n"));
           contactsC.appendChild(contactTextEl(c, ""));
         });
-      }
-      // Phone / Email columns (read-only): EVERY phone / email of every contact on the job, one per line, tappable.
-      const phoneC = col("phone-column"), emailC = col("email-column");
-      const fillLinks = (cell, values, href) => {
-        if (!cell) return;
-        cell.classList.add("contacts-cell");
-        const seen = new Set();
-        values.forEach(v => {
-          const k = v.key; if (!k || seen.has(k)) return;
-          if (seen.size) cell.appendChild(document.createTextNode("\n"));
-          seen.add(k);
-          const a = document.createElement("a"); a.href = href(v.text); a.textContent = v.text; cell.appendChild(a);
-        });
-      };
-      if (phoneC || emailC) {
-        const cl = displayContacts(task);
-        fillLinks(phoneC, cl.filter(c => c.phone).map(c => ({ key: phoneDigits(c.phone) || c.phone, text: c.phone })), telHref);
-        fillLinks(emailC, cl.filter(c => c.email).map(c => ({ key: c.email.toLowerCase(), text: c.email })), e => "mailto:" + encodeURIComponent(e).replace(/%40/g, "@"));
       }
       if (soC) soC.innerText = task.startOdometer || "";
       if (eoC) eoC.innerText = task.endOdometer || "";
@@ -1285,7 +1249,7 @@
       const q = String(searchTaskInput?.value || "").trim();
       const rows = Array.from(document.querySelectorAll("#task-log tbody tr"));
       if (!q) { rows.forEach(r => r.style.display = r.classList.contains("excluded-by-date") ? "none" : ""); return; }
-      const records = rows.map(row => ({ row, name: row.querySelector(".name-column")?.innerText || "", project: row.querySelector(".project-column")?.innerText || "", notes: row.querySelector(".notes-column")?.innerText || "", address: row.querySelector(".address-column")?.innerText || "", contacts: [".contacts-column", ".phone-column", ".email-column"].map(s => row.querySelector(s)?.textContent || "").join(" ") }));
+      const records = rows.map(row => ({ row, name: row.querySelector(".name-column")?.innerText || "", project: row.querySelector(".project-column")?.innerText || "", notes: row.querySelector(".notes-column")?.innerText || "", address: row.querySelector(".address-column")?.innerText || "", contacts: row.querySelector(".contacts-column")?.textContent || "" }));
       let matches = taskSearchHelper ? taskSearchHelper.filter(records, q) : records.filter(r => { const lq = q.toLowerCase(); return r.name.toLowerCase().includes(lq) || r.project.toLowerCase().includes(lq) || r.notes.toLowerCase().includes(lq) || r.address.toLowerCase().includes(lq) || r.contacts.toLowerCase().includes(lq); });
       const allowed = new Set(matches.map(r => r.row));
       rows.forEach(r => { if (r.classList.contains("excluded-by-date")) { r.style.display = "none"; return; } r.style.display = allowed.has(r) ? "" : "none"; });

@@ -7,7 +7,7 @@
 <head>
   <script>(function(){try{if(localStorage.getItem("ss-theme")==="light")document.documentElement.classList.add("light")}catch(e){}})();</script>
   <meta charset="UTF-8" />
-  <meta name="version" content="1.0.1">
+  <meta name="version" content="1.0.2">
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Telaid Dashboard</title>
   <link rel="icon" href="./assets/img/favicon.ico" type="image/x-icon" />
@@ -115,6 +115,8 @@
     }
     const stClass = s => ({ active: "status-pass", return: "status-review", recent: "status-incomplete", closed: "status-incomplete" })[s] || "";
     const stText = s => ({ active: "IN PROGRESS", return: "RETURN VISIT", recent: "RECENT", closed: "CLOSED" })[s] || String(s).toUpperCase();
+    const taskContacts = t => { const c = t && t.contacts; const a = Array.isArray(c) ? c : (c && typeof c === "object" ? Object.values(c) : []); return a.filter(x => x && typeof x === "object").map(x => ({ name: String(x.name || "").trim(), role: String(x.role || "").trim(), phone: String(x.phone || "").trim(), email: String(x.email || "").trim() })); };
+    const primaryPhone = t => { const l = taskContacts(t); const pri = l.find(c => /site|store|main/i.test(c.role) && c.phone) || l.find(c => c.phone); return (pri && pri.phone) || String((t && t.customerPhone) || "").trim(); };
     const ed = (label, path, val) => `<div>${label}</div><div><span class="admin-editable ed" data-path="${esc(path)}" title="tap to edit">${esc(val ?? "")}</span></div>`;
 
     function detail(s) {
@@ -127,7 +129,7 @@
           ${ed("Set status", "siteStatus", t.siteStatus || "")}
           ${ed("Project", "project", t.project)}${ed("Work order", "workOrder", t.workOrder)}${ed("Customer", "customerName", t.customerName)}
           <div>Address</div><div><span class="admin-editable ed" data-path="customerAddress">${esc(t.customerAddress || "")}</span>${maps}</div>
-          ${ed("Phone", "customerPhone", t.customerPhone)}
+          ${ed("Phone", "__primaryPhone", primaryPhone(t))}
           <div>Visits</div><div>${fmtD(s.first)} – ${fmtD(s.last)} · ${s.nights} night${s.nights === 1 ? "" : "s"}</div>
         </div><div class="muted compact" style="margin-top:6px">Set status: active · return · closed (blank = automatic)</div></section>
         <section class="detail-card"><h3>Team / Site</h3><div class="kv">
@@ -218,8 +220,26 @@
       el.contentEditable = "false"; const v = el.textContent.trim(); if (v === (el.dataset.was || "").trim()) return;
       const id = el.closest(".detail-grid").dataset.id, path = el.dataset.path;
       try {
-        await set(ref(database, `${OWNER}/tasks/${id}/${path}`), v || null);
-        const parts = path.split("/"); let o = TASKS[id]; for (const p of parts.slice(0, -1)) { o[p] = o[p] || {}; o = o[p]; } o[parts[parts.length - 1]] = v || null;
+        if (path === "__primaryPhone") {
+          const list = taskContacts(TASKS[id]);
+          let idx = list.findIndex(c => /site|store|main/i.test(c.role));
+          const pd = String(v || "").replace(/\D/g, "");
+          if (idx < 0 && pd) idx = list.findIndex(c => String(c.phone || "").replace(/\D/g, "") === pd);
+          if (v) {
+            if (idx >= 0) list[idx] = { ...list[idx], phone: v };
+            else list.unshift({ name: TASKS[id]?.customerName || "Site", role: "Site", phone: v, email: "" });
+          } else if (idx >= 0) {
+            if (list[idx].email) list[idx] = { ...list[idx], phone: "" };
+            else list.splice(idx, 1);
+          }
+          const next = list.length ? list : null;
+          await set(ref(database, `${OWNER}/tasks/${id}/contacts`), next);
+          if (TASKS[id] && "customerPhone" in TASKS[id]) await set(ref(database, `${OWNER}/tasks/${id}/customerPhone`), null);
+          TASKS[id].contacts = next; delete TASKS[id].customerPhone;
+        } else {
+          await set(ref(database, `${OWNER}/tasks/${id}/${path}`), v || null);
+          const parts = path.split("/"); let o = TASKS[id]; for (const p of parts.slice(0, -1)) { o[p] = o[p] || {}; o = o[p]; } o[parts[parts.length - 1]] = v || null;
+        }
         const ok = document.createElement("span"); ok.className = "saved"; ok.textContent = "saved"; el.after(ok); setTimeout(() => { ok.remove(); rebuild(); }, 900);
       } catch (err) { el.textContent = el.dataset.was || ""; alert("Could not save: " + (err.code || err.message)); }
     });

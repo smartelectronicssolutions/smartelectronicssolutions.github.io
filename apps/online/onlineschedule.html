@@ -4,7 +4,7 @@
 <head>
   <script>(function(){try{if(localStorage.getItem("ss-theme")==="light")document.documentElement.classList.add("light")}catch(e){}})();</script>  <!-- saved light/dark before first paint (2026-10-01) -->
     <meta charset="UTF-8">
-    <meta name="version" content="1.0.5">
+    <meta name="version" content="1.0.6">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Appointment Scheduler</title>
     <link href="https://cdn.jsdelivr.net/npm/fullcalendar@5.10.1/main.min.css" rel="stylesheet">
@@ -282,22 +282,57 @@
             return { complete: '#4ade80', scheduled: '#60a5fa', active: '#fbbf24' }[jobState(task)];
         }
 
+        function taskContactList(task) {
+            const c = task && task.contacts;
+            const arr = Array.isArray(c) ? c : (c && typeof c === 'object' ? Object.values(c) : []);
+            return arr.filter(x => x && typeof x === 'object').map(x => ({
+                name: String(x.name || '').trim(),
+                role: String(x.role || '').trim(),
+                phone: String(x.phone || '').trim(),
+                email: String(x.email || '').trim(),
+            }));
+        }
+        function primaryPhone(task) {
+            const list = taskContactList(task);
+            const pri = list.find(c => /site|store|main/i.test(c.role) && c.phone) || list.find(c => c.phone);
+            return (pri && pri.phone) || String((task && task.customerPhone) || '').trim();
+        }
+        function mergePrimaryPhone(existingTask, customerName, phone) {
+            const list = taskContactList(existingTask);
+            let idx = list.findIndex(c => /site|store|main/i.test(c.role));
+            const pd = String(phone || '').replace(/\D/g, '');
+            if (idx < 0 && pd) idx = list.findIndex(c => String(c.phone || '').replace(/\D/g, '') === pd);
+            if (phone) {
+                if (idx >= 0) {
+                    list[idx] = { ...list[idx], phone };
+                } else {
+                    const firstIdx = list.findIndex(c => c.phone);
+                    if (firstIdx >= 0 && !list[firstIdx].role) list[firstIdx] = { ...list[firstIdx], phone };
+                    else list.unshift({ name: customerName || 'Site', role: 'Site', phone, email: '' });
+                }
+            } else if (idx >= 0) {
+                if (list[idx].email) list[idx] = { ...list[idx], phone: '' };
+                else list.splice(idx, 1);
+            }
+            return list.length ? list : null;
+        }
+
         function fillFormWithTaskDetails(event) {
             const { title: customerName, start, extendedProps } = event;
-            const { customerAddress, notes, project, id, customerPhone } = extendedProps;
+            const { customerAddress, notes, project, id } = extendedProps;
 
             const startDateTime = new Date(start);
             const localDate = startDateTime.toLocaleDateString('en-CA');
             const localTime = startDateTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 
-            document.getElementById('customerName').value = customerName || '';
+            document.getElementById('customerName').value = (extendedProps && extendedProps.customerName) || customerName || '';
             document.getElementById('appointmentDate').value = localDate;
             document.getElementById('appointmentTime').value = localTime;
             document.getElementById('customerAddress').value = customerAddress || '';
             document.getElementById('appointmentNotes').value = notes || '';
             document.getElementById('project').value = project || '';
             document.getElementById('id').value = id || '';
-            document.getElementById('customerPhone').value = customerPhone || '';
+            document.getElementById('customerPhone').value = primaryPhone(extendedProps);
         }
 
         function getFormData() {
@@ -307,15 +342,22 @@
             const localDateTime = new Date(`${date}T${time}:00`).toISOString();
 
             const existingId = document.getElementById('id').value;
+            const existingTask = existingId ? lastTasks[existingId] : null;
+            const customerName = document.getElementById('customerName').value;
+            const phone = document.getElementById('customerPhone').value.trim();
             const data = {
-                customerName: document.getElementById('customerName').value,
+                customerName,
                 startTime: localDateTime,
                 customerAddress: document.getElementById('customerAddress').value,
-                customerPhone: document.getElementById('customerPhone').value,
                 notes: document.getElementById('appointmentNotes').value,
                 project: document.getElementById('project').value,
                 id: existingId || Date.now().toString()
             };
+            const merged = mergePrimaryPhone(existingTask, customerName, phone);
+            if (merged || (existingTask && (existingTask.contacts || existingTask.customerPhone))) {
+                data.contacts = merged;
+                data.customerPhone = null;
+            }
             if (!existingId) data.status = 'scheduled';   // brand-new = a future/scheduled job; edits leave status untouched
             return data;
         }

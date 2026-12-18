@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="version" content="1.0.2">
+  <meta name="version" content="1.0.3">
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Invoice Manager</title>
   <link rel="stylesheet" href="../assets/css/online.css" />
@@ -752,6 +752,46 @@
     }
 
     // Open = load this task into the builder. Clears the line items first so
+    function taskContacts(t) {
+      var c = t && t.contacts;
+      var arr = Array.isArray(c) ? c : (c && typeof c === "object" ? Object.values(c) : []);
+      return arr.filter(function (x) { return x && typeof x === "object"; }).map(function (x) {
+        return {
+          name: String(x.name || "").trim(),
+          role: String(x.role || "").trim(),
+          phone: String(x.phone || "").trim(),
+          email: String(x.email || "").trim(),
+        };
+      });
+    }
+    function primaryContact(t) {
+      var list = taskContacts(t);
+      var pri = list.find(function (c) { return /site|store|main/i.test(c.role) && (c.phone || c.email); }) || list[0] || {};
+      var p = pri.phone || (list.find(function (c) { return c.phone; }) || {}).phone || String((t && t.customerPhone) || "").trim();
+      var e = pri.email || (list.find(function (c) { return c.email; }) || {}).email || String((t && t.customerEmail) || "").trim();
+      return { phone: p, email: e };
+    }
+    function mergeInvoiceContact(existingTask, customerName, phone, email) {
+      var list = taskContacts(existingTask);
+      var idx = list.findIndex(function (c) { return /site|store|main/i.test(c.role); });
+      var pd = String(phone || "").replace(/\D/g, ""), el = String(email || "").toLowerCase();
+      if (idx < 0 && (pd || el)) {
+        idx = list.findIndex(function (c) {
+          return (pd && String(c.phone || "").replace(/\D/g, "") === pd) || (el && String(c.email || "").toLowerCase() === el);
+        });
+      }
+      if (phone || email) {
+        if (idx >= 0) {
+          list[idx] = { name: list[idx].name, role: list[idx].role, phone: phone || list[idx].phone, email: email || list[idx].email };
+        } else {
+          list.unshift({ name: customerName || "Site", role: "Site", phone: phone, email: email });
+        }
+      } else if (idx >= 0) {
+        list.splice(idx, 1);
+      }
+      return list.length ? list : null;
+    }
+
     // repeated opens REPLACE instead of stacking, then loads the saved invoice if
     // the task has one, otherwise builds a fresh invoice from customer + segments.
     function openTaskById(taskId) {
@@ -768,9 +808,10 @@
         return;
       }
 
+      var pc = primaryContact(t);
       document.getElementById("billName").value = t.customerName || "";
-      document.getElementById("billPhone").value = t.customerPhone || "";
-      document.getElementById("billEmail").value = t.customerEmail || "";
+      document.getElementById("billPhone").value = pc.phone;
+      document.getElementById("billEmail").value = pc.email;
       document.getElementById("billAddress").value = t.customerAddress || "";
       // Invoice number = the task's project code (WO#/PRJTASK), not an auto-gen id
       if (t.project) document.getElementById("invNumber").value = t.project;
@@ -873,14 +914,19 @@
           total: r.querySelector("[name=labor-total]").value,
         };
       });
+      var billName = document.getElementById("billName").value.trim();
+      var billPhone = document.getElementById("billPhone").value.trim();
+      var billEmail = document.getElementById("billEmail").value.trim();
+      var existingTask = (currentTaskId && jobTasks[currentTaskId]) ? jobTasks[currentTaskId] : null;
       return {
         invoiceType: document.getElementById("invoiceType").value,
         number: document.getElementById("invNumber").value.trim(),
         invoiceDate: document.getElementById("invDate").value,
         due: document.getElementById("invDue").value,
-        customerName: document.getElementById("billName").value.trim(),
-        customerPhone: document.getElementById("billPhone").value.trim(),
-        customerEmail: document.getElementById("billEmail").value.trim(),
+        customerName: billName,
+        contacts: mergeInvoiceContact(existingTask, billName, billPhone, billEmail),
+        customerPhone: null,
+        customerEmail: null,
         customerAddress: document.getElementById("billAddress").value.trim(),
         invoiceNotes: document.getElementById("invNotes").value.trim(),
         parts: parts,
@@ -977,9 +1023,10 @@
       document.getElementById("invNumber").value = inv.number || "";
       document.getElementById("invDate").value = inv.invoiceDate || today();
       document.getElementById("invDue").value = inv.due || dueIn(30);
+      var pc = primaryContact(inv);
       document.getElementById("billName").value = inv.customerName || "";
-      document.getElementById("billPhone").value = inv.customerPhone || "";
-      document.getElementById("billEmail").value = inv.customerEmail || "";
+      document.getElementById("billPhone").value = pc.phone;
+      document.getElementById("billEmail").value = pc.email;
       document.getElementById("billAddress").value = inv.customerAddress || "";
       document.getElementById("invNotes").value = inv.invoiceNotes || inv.notes || "";
       document.getElementById("taxPercent").value = inv.taxPercent || "0";
@@ -1130,8 +1177,8 @@
         "<div style='font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#94a3b8;margin-bottom:4px;'>Bill To</div>" +
         "<div style='font-weight:600;'>" + esc(inv.customerName || "") + "</div>" +
         (inv.customerAddress ? "<div style='color:#64748b;font-size:12px;'>" + esc(inv.customerAddress) + "</div>" : "") +
-        (inv.customerPhone ? "<div style='color:#64748b;font-size:12px;'>" + esc(inv.customerPhone) + "</div>" : "") +
-        (inv.customerEmail ? "<div style='color:#64748b;font-size:12px;'>" + esc(inv.customerEmail) + "</div>" : "") +
+        (primaryContact(inv).phone ? "<div style='color:#64748b;font-size:12px;'>" + esc(primaryContact(inv).phone) + "</div>" : "") +
+        (primaryContact(inv).email ? "<div style='color:#64748b;font-size:12px;'>" + esc(primaryContact(inv).email) + "</div>" : "") +
         "</div>" +
         (hasItems
           ? "<table style='margin-bottom:20px;'><thead><tr>" +
