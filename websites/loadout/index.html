@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="version" content="1.0.71">
+<meta name="version" content="1.0.72">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0c0f13"><title>Loadout</title>
 <style>
@@ -1156,6 +1156,31 @@ function advDlg(){if(!dlg)return;const lines=dlgLines(dlg.id);dlg.i++;if(dlg.i>=
 var STORY={};   // var: presence checks may run before this line (TDZ-safe)
 onValue(ref(db,GL()+"/story"),snap=>{STORY=snap.val()||{};_bgTime=0;});
 function setStory(k){if(STORY[k])return;STORY[k]=Date.now();_bgTime=0;update(ref(db,GL()+"/story"),{[k]:STORY[k]}).catch(()=>{});}
+/* WORLD STORY (2026-12-17, L: "set up the story for all new players. Items still work the same"). One chapter flag drives a short
+   objective + the spawn of a NEW player: 1 Old House (talk to Nick) -> 2 Kev's (enter his house or talk to him) -> 3 move to Erik's
+   (arrive there) -> 4 the City (talk to Seth) -> "free". Free travel is never gated. Signed out: localStorage loadout:chapter (never the
+   shared public story node). Signed in: {uid}/play/loadout/story/chapter only (one child, update(), nothing else touched). An account
+   that already has play/loadout data (playerState / story / containers / cplace) = existing player -> "free", resumes as before.
+   Items, containers, money, market: untouched. */
+var CHAPTER=null;
+const CHAPTERS={1:{name:"Ch.1 · Old House",room:"hood_south",at:[760,558],tip:"Ch.1 Old House \u2014 talk to Nick (his place is up the lane)"},
+  2:{name:"Ch.2 · Visit Kev",room:"hood_south",at:[888,60],tip:"Ch.2 Take the Drive to Kev's and visit him"},
+  3:{name:"Ch.3 · Moving day",room:"hood_woods",at:[882,60],tip:"Ch.3 Moving day \u2014 take the Drive to Erik's (truck + van are there)"},
+  4:{name:"Ch.4 · The City",room:"street",at:[658,366],tip:"Ch.4 Visit Seth in the City (the Drive, east end)"}};
+function chapterSave(){if(BASE==="public"){try{localStorage.setItem("loadout:chapter",String(CHAPTER));}catch(e){}return;}
+  update(ref(db,GL()+"/story"),{chapter:CHAPTER}).catch(()=>{});}
+function chapterInit(){   // -> resolves {fresh}: fresh = brand-new player (chapter spawn applies)
+  if(BASE==="public"){let v=null;try{v=localStorage.getItem("loadout:chapter");}catch(e){}
+    CHAPTER=v==="free"?"free":(CHAPTERS[+v]?+v:1);if(!v)chapterSave();return Promise.resolve({fresh:true});}   // signed-out progress is per device; the shared public position is never resumed mid-story
+  return Promise.all(["story","playerState","containers","cplace"].map(k=>get(ref(db,GL()+"/"+k)).then(s=>s.val()))).then(([st,ps,co,cp])=>{
+    if(st&&st.chapter!=null){CHAPTER=st.chapter==="free"?"free":(CHAPTERS[+st.chapter]?+st.chapter:"free");return{fresh:!ps};}
+    const old=!!(ps||co||cp||(st&&Object.keys(st).length));CHAPTER=old?"free":1;chapterSave();return{fresh:!old};
+  }).catch(()=>{CHAPTER="free";return{fresh:false};});}   // can't read = treat as existing (never throw anyone back to chapter 1)
+function chapterSet(n){if(CHAPTER===n)return;CHAPTER=n;chapterSave();_bgTime=0;
+  dayBanner(n==="free"?"\u2726 Story done \u2014 the road is yours":"\u2726 "+CHAPTERS[n].name);}
+function chapterTalk(id){if(CHAPTER===1&&id==="nick")chapterSet(2);else if(CHAPTER===2&&id==="kevin")chapterSet(3);else if(CHAPTER===4&&id==="seth"&&room==="hood_city")chapterSet("free");}
+function chapterArrive(r){if(CHAPTER===2&&r==="kevinhouse")chapterSet(3);else if(CHAPTER===3&&r==="street")chapterSet(4);}
+window.__loChapter=()=>CHAPTER;   // test helper
 const MINDS=[["lumen","Lumen","Nick's place"],["cairn","Cairn","Kevin's place"],["droplet","Droplet","your own room"]];
 function mindsLeft(){return MINDS.filter(m=>!STORY[m[0]]);}
 // GLADE TALKS (2026-10-18, L: "at the glade have it just be long conversations about certain things - philosophy for now").
@@ -1317,7 +1342,8 @@ function sceneEnd(){if(!SCENE)return;clearTimeout(SCENE.t);const ov=SCENE.ov,af=
   if(af)setTimeout(()=>{try{af();}catch(e){console.error(e);}},450);}   /* e.g. a talk scene hands over to the normal dialogue */
 addEventListener("keydown",e=>{if(!SCENE)return;e.preventDefault();e.stopImmediatePropagation();if(e.key==="Escape")sceneEnd();else if(e.key===" "||e.key==="Enter"||e.key==="ArrowRight")sceneNext();},true);
 {const _ov=openVanStorage;openVanStorage=function(){if(scenePlay("van"))return;_ov.apply(this,arguments);};}
-{const _sd=showDialogue;showDialogue=function(id){if(scenePlay("talk:"+id))return;return _sd.apply(this,arguments);};}   /* first talk (tap or E/Enter, both land here) = the comic scene with its bubbles, nothing after; later talks = dialogue only (L 12-16) */
+{const _sd=showDialogue;showDialogue=function(id){if(scenePlay("talk:"+id))return;return _sd.apply(this,arguments);};}
+{const _sc=showDialogue;showDialogue=function(id){chapterTalk(id);return _sc.apply(this,arguments);};}   /* WORLD STORY (2026-12-17): any talk (scene or dialogue) can advance the chapter */   /* first talk (tap or E/Enter, both land here) = the comic scene with its bubbles, nothing after; later talks = dialogue only (L 12-16) */
 /* "house3:<room>": the street house a tap lands in -> the street door nearest that house's front -> its room */
 function houseRoomAt(p){if(room!=="street")return null;const h=STREET_HOUSES.find(h=>{const B=houseBox(h);return p.x>=B.x&&p.x<=B.x+B.w&&p.y>=B.y&&p.y<=B.y+B.h;});if(!h)return null;
   const B=houseBox(h),fx=B.x+B.w/2,fy=B.y+B.h;let best=null,bd=1e9;
@@ -1666,6 +1692,7 @@ function fadeRoomTag(){const b=$("roomB");if(!b)return;const r=b.getBoundingClie
   const x0=(r.left-c.left)*k,x1=(r.right-c.left)*k,y1=(r.bottom-c.top)*k,ps=_pScreen();const near=!editMode&&ps.x>x0-24&&ps.x<x1+24&&ps.y-40<y1+24;
   const o=near?"0.25":"";if(b.style.opacity!==o){b.style.opacity=o;b.style.transition="opacity .2s";}}
 function drawStoryTip(){fadeRoomTag();if(editMode)return;let msg=null;
+  if(CHAPTERS[CHAPTER]){tipBox("\u2726 "+CHAPTERS[CHAPTER].tip);return;}   // WORLD STORY (2026-12-17)
   if(!STORY.pro_done){const d=[!STORY.pro_van&&"load the van",!STORY.pro_fuel&&"check the gas",!STORY.pro_ticket&&STORY.pro_van&&STORY.pro_fuel&&"take a ticket at Dispatch"].filter(Boolean);
     if(d.length)msg="\u2726 The Van at Dawn \u2014 "+d.join(" \u00b7 ");}
   else if(!STORY.c2_done&&room==="store54"){const n=c2n();msg=n<5?"\u2726 Store Fifty-Four \u2014 install the sensors ("+n+"/5)":!STORY.c2_ghost?"\u2726 Something is reading in aisle nine\u2026":!STORY.c2_idf?"\u2726 Follow 117's cable to the IDF":"\u2726 Trace it to the MDF by the loading door";}
@@ -1947,7 +1974,7 @@ function entryFrom(dest,src){const bs=roomDoors(dest);const back=bs.find(dd=>dd.
   return[Math.max(16,Math.min(W-16,ex)),Math.max(16,Math.min(H-16,ey))];}
 function go(d){transing=true;moveTarget=null;keys.clear();const src=room;const f=$("fade");f.style.opacity="1";
   setTimeout(()=>{room=d.to;const e=entryFrom(d.to,src);let ex=e?e[0]:d.entry[0],ey=e?e[1]:d.entry[1];
-    player.x=ex;player.y=ey;doorLock=true;moveTarget=null;selected=null;refreshTools();$("roomB").textContent=ROOMS[room].name;setFuelVis();computeROOMR();settleNPCs();f.style.opacity="0";setTimeout(()=>transing=false,140);if(d.x!=null)scenePlay("go:"+src+">"+d.to);},170);}   /* scene hook: real doors only (pass-out has no door rect) */
+    player.x=ex;player.y=ey;doorLock=true;moveTarget=null;selected=null;refreshTools();$("roomB").textContent=ROOMS[room].name;setFuelVis();computeROOMR();settleNPCs();f.style.opacity="0";setTimeout(()=>transing=false,140);chapterArrive(d.to);if(d.x!=null)scenePlay("go:"+src+">"+d.to);},170);}   /* scene hook: real doors only (pass-out has no door rect) */
 function nearPlace(){let best=null,bd=1e9;for(const[k,p]of placesIn(room)){const cx=p.x+p.w/2,cy=p.y+p.h,dd=Math.hypot(player.x-cx,player.y-cy);if(dd<54&&dd<bd){bd=dd;best=k;}}return best;}
 function nearR(r,pad){return player.x>=r.x-pad&&player.x<=r.x+r.w+pad&&player.y>=r.y-pad&&player.y<=r.y+r.h+pad;}
 function nearStore(){let best=null,bd=1e9;for(const {id,d} of decorList(room)){if(!d.store&&!d.storeArea)continue;const c=CAT[d.k];if(!c)continue;const s=d.s||1,cx=d.x+c.w*s/2,cy=d.y+c.h*s;const dd=Math.hypot(player.x-cx,player.y-cy);if(dd<56&&dd<bd){bd=dd;best=id;}}return best;}
@@ -2893,7 +2920,9 @@ setInterval(()=>{const k=room+":"+Math.round(player.x)+":"+Math.round(player.y);
 window.addEventListener("visibilitychange",()=>{if(document.hidden)savePlayerState();});
 window.addEventListener("pagehide",savePlayerState);
 // restore last position, then start the loop (always starts even if the read fails)
-get(ref(db,GL()+"/playerState")).then(s=>{const v=s.val();if(v&&v.room&&ROOMS[v.room]&&v.room!=="store54"){room=v.room;player.x=+v.x||player.x;player.y=+v.y||player.y;player.dir=v.dir||player.dir;}try{$("roomB").textContent=ROOMS[room].name;}catch(e){}/* a story place (Store Fifty-Four) is never resumed into; banner always matches the room */}).catch(()=>{}).finally(()=>{requestAnimationFrame(frame);deepLink();});
+chapterInit().then(c=>get(ref(db,GL()+"/playerState")).then(s=>{const v=s.val(),C=CHAPTERS[CHAPTER];
+  if(C&&(c.fresh||BASE==="public")){room=C.room;player.x=C.at[0];player.y=C.at[1];player.dir="down";computeROOMR();}   // WORLD STORY (2026-12-17): a new player starts at the chapter spot
+  else if(v&&v.room&&ROOMS[v.room]&&v.room!=="store54"){room=v.room;player.x=+v.x||player.x;player.y=+v.y||player.y;player.dir=v.dir||player.dir;}try{$("roomB").textContent=ROOMS[room].name;}catch(e){}/* a story place (Store Fifty-Four) is never resumed into; banner always matches the room */})).catch(()=>{}).finally(()=>{requestAnimationFrame(frame);deepLink();});
 // b44 DEEP LINKS: index.html#street / #van / #glade / #yourroom / #erikhouse ... jumps to that room;
 // #bag (backpack) #jobs #shop #char #yuki #edit open that screen. Read once at load and on hash change.
 function deepLink(){const h=decodeURIComponent(location.hash.slice(1)).toLowerCase();if(!h)return;
