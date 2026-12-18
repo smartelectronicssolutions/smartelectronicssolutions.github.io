@@ -396,8 +396,19 @@
 
       // head: idle sway (layered sines) + talk gestures + expression offsets, or manual
       let yaw, pitch, roll;
+      const fwd = !!(this.rig && this.rig.faceForward);
       if (this.manual) { yaw = this.manual.yaw; pitch = this.manual.pitch; roll = this.manual.roll; }
-      else {
+      else if (fwd) {
+        // opt-in rig.faceForward: keep head facing straight forward (no idle side look-arounds); retain subtle breath/life + talk nods
+        const k = this.idle ? 1 : 0;
+        yaw = k * 0.015 * Math.sin(t * 0.37);
+        pitch = k * 0.012 * Math.sin(t * 0.29 + 2.0);
+        roll = k * 0.015 * Math.sin(t * 0.41 + 0.5);
+        this.gest.next -= dt;
+        if (this.gest.next <= 0) { this.gest.next = talking ? 0.9 + R() * 1.6 : 2.5 + R() * 3; this.gest.yaw = 0; this.gest.pitch = talking ? (R() - 0.3) * 0.12 : 0; }
+        this.gest.y = ease(this.gest.y || 0, 0, dt, 0.35); this.gest.p = ease(this.gest.p || 0, this.gest.pitch, dt, 0.3);
+        pitch += this.gest.p + (P.open - this.talk) * 0.16;
+      } else {
         // 2026-11-14 turns (L: "small realistic turns/twists"): every 4-10 s pick a new look - often small, sometimes a
         // bigger turn, sometimes back to centre - ease into it slowly (two chained eases = an S-curve) and HOLD it.
         // A tiny drift on top keeps the hold alive. Never constant, never jittery.
@@ -424,7 +435,7 @@
       const mk = this.rig.motion != null ? this.rig.motion : 1; yaw *= mk; pitch *= mk; roll *= mk;   // rig.motion: calmer heads (full-body long hair crosses the head/body cut)
       P.yaw = ease(P.yaw, yaw, dt, 0.12); P.pitch = ease(P.pitch, pitch, dt, 0.12); P.roll = ease(P.roll, roll, dt, 0.15);
       P.bodyYaw = P.yaw * 0.3; P.breath = 0.5 + 0.5 * Math.sin(t * 2 * Math.PI / 4.2);
-      P.sx = this.manual ? 0 : (this.look.w * 9 + 2 * Math.sin(t * 0.23 + 0.7)) * this.K;   // weight shift (eased, held) + tiny sway
+      P.sx = (this.manual || fwd) ? 0 : (this.look.w * 9 + 2 * Math.sin(t * 0.23 + 0.7)) * this.K;   // weight shift (eased, held) + tiny sway
 
       // hair spring (damped, underdamped -> a little overshoot)
       const S = this.spring, k = 70, c = 7.5;
@@ -445,7 +456,7 @@
       P.eyeScale = xv('eyeScale');
       // eye drift: saccades + counter-roll against head yaw (keeps eye contact)
       const SC = this.sacc; SC.next -= dt;
-      if (SC.next <= 0) { SC.next = 1.2 + R() * 2.6; SC.x = (R() - 0.5) * 1.4; SC.y = (R() - 0.5) * 0.8; }
+      if (SC.next <= 0) { SC.next = 1.2 + R() * 2.6; SC.x = fwd ? (R() - 0.5) * 0.16 : (R() - 0.5) * 1.4; SC.y = fwd ? (R() - 0.5) * 0.12 : (R() - 0.5) * 0.8; }
       P.eyeX = ease(P.eyeX, clamp(SC.x - P.yaw * 2.5 + xv('eyeX'), -1.2, 1.2), dt, 0.05);
       P.eyeY = ease(P.eyeY, clamp(SC.y + P.pitch * 2 + xv('eyeY'), -1, 1), dt, 0.05);
       P.browL = ease(P.browL, xv('brow') + xv('browL') + P.open * 0.12 * (talking ? 1 : 0), dt, 0.1);
@@ -509,9 +520,13 @@
       const pv = this._rot(piv[0], piv[1], pz, yawA, pitA), pdx = pv[0] - piv[0], pdy = pv[1] - piv[1];
       const cr = Math.cos(P.roll * 0.35), sr = Math.sin(P.roll * 0.35);
       const fb = !!(this.rig && this.rig.fullbody);
+      const BSY = +this.rig.bodyScaleY || 1;
+      const BSX = +this.rig.bodyScaleX || 1;
+      const byEff = piv[1] + (this.H - piv[1]) * BSY;
+      const bodyDropY = BSY !== 1 ? (this.H * 0.85 - piv[1]) * (1 - BSY) : 0;
       const breathAmp = (fb ? 3 : 5) * K;
       const breathLift = -P.breath * breathAmp;
-      const bodyBreathScale = (P.breath * breathAmp) / Math.max(this.H - piv[1], 1);
+      const bodyBreathScale = (P.breath * breathAmp) / Math.max(byEff - piv[1], 1);
       const mo = P.open * this.rig.mouth.max_open, my = this.mouthY, mcx = this.lineC || 612 * K;
       const MR = this.rig.mouth, tuck = MR.inner_tuck || 3, teeth = MR.teeth || 7, depth = MR.inner_depth || 46;
       const faceDrop = (x, y, ly) => mo * 0.62 * smooth(ly - 4 * K, ly + 46 * K, y) * clamp(1 - Math.pow((x - mcx) / (170 * K), 2), 0, 1);
@@ -544,17 +559,23 @@
           x = L.px + dx * L.c - dy * L.s; y = L.py + dx * L.s + dy * L.c;
         }
         if (p.key === 'body' || p.key === 'neck' || p.limb) {
-          const by = this.H, x0 = x, y0 = y;
-          // 2026-11-27 neck-stretch fix: scale body vertical breath by (H - head.pivot.y) so shoulders/collarbone
+          const by = byEff, x0 = x, y0 = y;
+          let xs = x, ys = y;
+          if (BSY !== 1 && ys > piv[1]) ys = piv[1] + (ys - piv[1]) * BSY;
+          if (BSX !== 1 && y0 > piv[1]) {
+            const wx = smooth(piv[1], piv[1] + 60 * K, y0);
+            xs = piv[0] + (xs - piv[0]) * (1 + (BSX - 1) * wx);
+          }
+          // 2026-11-27 neck-stretch fix: scale body vertical breath by (byEff - head.pivot.y) so shoulders/collarbone
           // rise by the exact same breathLift as the head (was fixed 0.012*H = 19.4 px vs head's 5 px -> 14 px neck accordion).
-          const top = fb ? clamp((by - y) / Math.max(by - piv[1], 1), 0, 1) : clamp((by - y) / (720 * K), 0, 1.2);
-          y = by - (by - y) * (1 + bodyBreathScale);
+          const top = fb ? clamp((by - ys) / Math.max(by - piv[1], 1), 0, 1) : clamp((by - ys) / (720 * K), 0, 1.2);
+          y = by - (by - ys) * (1 + bodyBreathScale);
           // 2026-11-28 straight full-body fix (L: "neck is crooked, body needs to be straight"): on full-body rigs,
           // keep the torso vertically straight (gentle breathing only, zero diagonal P.sx / P.bodyYaw lean or neck shear).
           if (fb) {
-            x = bpx + (x - bpx) * (1 + P.breath * 0.0025);
+            x = bpx + (xs - bpx) * (1 + P.breath * 0.0025);
           } else {
-            x = bpx + (x - bpx) * (1 + P.breath * 0.006) * (1 - Math.abs(P.bodyYaw) * 0.04 * top) + P.bodyYaw * 40 * K * top + P.sx * 0.6 * top;
+            x = bpx + (xs - bpx) * (1 + P.breath * 0.006) * (1 - Math.abs(P.bodyYaw) * 0.04 * top) + P.bodyYaw * 40 * K * top + P.sx * 0.6 * top;
             if (p.key === 'neck') { x += pdx * 0.25 + P.yaw * 10 * K; }
           }
           // seam hiding: the band just under the head/body cut (where long hair crosses it) blends into the head's motion,
@@ -566,7 +587,7 @@
               x = x + (h[0] - x) * wgt; y = y + (h[1] - y) * wgt;
             }
           }
-          out[i * 2] = x + HX; out[i * 2 + 1] = y + HY; continue;
+          out[i * 2] = x + HX; out[i * 2 + 1] = y + HY + bodyDropY; continue;
         }
         // ---- local feature deformers (rest space) ----
         if (name === 'face') {   // jaw drop: chin + stubble follow the lower lip down
@@ -615,7 +636,7 @@
         const cr2 = rl === P.roll ? cr : Math.cos(rl * 0.35), sr2 = rl === P.roll ? sr : Math.sin(rl * 0.35);
         const ox = (X2 - piv[0]) * HS, oy = (Y2 - piv[1]) * HS;
         X2 = piv[0] + ox * cr2 - oy * sr2; Y2 = piv[1] + ox * sr2 + oy * cr2;
-        out[i * 2] = X2 + (fb ? 0 : (sx + P.bodyYaw * 14 * K)) + HX; out[i * 2 + 1] = Y2 + breathLift + HY;
+        out[i * 2] = X2 + (fb ? 0 : (sx + P.bodyYaw * 14 * K)) + HX; out[i * 2 + 1] = Y2 + breathLift + HY + bodyDropY;
       }
     }
 
@@ -628,7 +649,9 @@
       const sc = Math.max(c.width / this.W, c.height / this.H);           // cover
       let ox = (c.width - this.W * sc) / 2, oy = (c.height - this.H * sc) / 2;
       const F0 = this.opts.focus, HO = this.headOff || [0, 0];            // keep the face in view when the stage crops
-      const F = this.poseFocus || (F0 ? [F0[0] + HO[0], F0[1] + HO[1]] : null);   // set pose: the face moved by headOff
+      const BSY = +this.rig.bodyScaleY || 1;
+      const dropY = BSY !== 1 ? (this.H * 0.85 - this.rig.head.pivot[1]) * (1 - BSY) : 0;
+      const F = this.poseFocus ? [this.poseFocus[0], this.poseFocus[1] + dropY] : (F0 ? [F0[0] + HO[0], F0[1] + HO[1] + dropY] : null);   // set pose: the face moved by headOff
       if (F) { ox = clamp(c.width / 2 - F[0] * sc, c.width - this.W * sc, 0); oy = clamp(c.height / 2 - F[1] * sc, c.height - this.H * sc, 0); }
       gl.uniform4f(L.uView, sc, sc, ox, oy);
       // eye state crossfade weights
